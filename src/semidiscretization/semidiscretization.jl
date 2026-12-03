@@ -483,8 +483,7 @@ function jacobian_fd(semi::AbstractSemidiscretization;
         u_ode_plain[idx] = u0_ode_plain[idx]
 
         # central second order finite difference
-        @views @. J[:, idx] = ($vec(dup_ode_plain) - $vec(dum_ode_plain)) /
-                              (2 * epsilon)
+        J[:, idx] .= (vec(dup_ode_plain) .- vec(dum_ode_plain)) ./ (2 * epsilon)
     end
 
     return J
