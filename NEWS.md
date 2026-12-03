@@ -8,6 +8,9 @@ for human readability.
 ## Changes in the v0.18 lifecycle
 
 #### Added
+- `jacobian_ad_forward` and `jacobian_ad_forward_parabolic` now also support
+  `SemidiscretizationHyperbolicParabolic`s with `DGMulti` solvers, and `jacobian_fd`
+  now also supports `DGMulti` solvers ([#XXXX]).
 - Auxiliary variables are now also supported for `DGSEM` on (also statically refined)
   serial `P4estMesh{2}`es without AMR, also on GPUs (nonconservative terms only with
   combined conservative and nonconservative fluxes). The new equations

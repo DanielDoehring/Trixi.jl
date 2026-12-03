@@ -500,19 +500,14 @@ function linear_structure(semi::SemidiscretizationHyperbolicParabolic;
     return _linear_structure_from_rhs(semi, apply_rhs!)
 end
 
-function _jacobian_ad_forward(semi::SemidiscretizationHyperbolicParabolic, t0, u0_ode,
-                              du_ode, config)
-    new_semi = remake(semi, uEltype = eltype(config))
-
-    du_ode_hyp = Vector{eltype(config)}(undef, length(du_ode))
-    J = ForwardDiff.jacobian(du_ode, u0_ode, config) do du_ode, u_ode
-        # Implementation of split ODE problem in OrdinaryDiffEq
-        rhs_hyperbolic!(du_ode_hyp, u_ode, new_semi, t0)
-        rhs_parabolic!(du_ode, u_ode, new_semi, t0)
-        return du_ode .+= du_ode_hyp
-    end
-
-    return J
+# The Jacobian computed by `jacobian_ad_forward` is the one of the full right-hand side,
+# i.e., the sum of the hyperbolic and parabolic parts as in the split ODE problem.
+function _jacobian_rhs!(du_ode, u_ode, semi::SemidiscretizationHyperbolicParabolic, t)
+    du_ode_hyp = similar(du_ode)
+    rhs_hyperbolic!(du_ode_hyp, u_ode, semi, t)
+    rhs_parabolic!(du_ode, u_ode, semi, t)
+    du_ode .+= du_ode_hyp
+    return du_ode
 end
 
 """
@@ -579,26 +574,8 @@ function jacobian_ad_forward_parabolic(semi::SemidiscretizationHyperbolicParabol
     return jacobian_ad_forward_parabolic(semi, t0, u0_ode)
 end
 
-# The following version is for plain arrays
 function jacobian_ad_forward_parabolic(semi::SemidiscretizationHyperbolicParabolic,
                                        t0, u0_ode)
-    du_ode = similar(u0_ode)
-    config = ForwardDiff.JacobianConfig(nothing, du_ode, u0_ode)
-
-    # Use a function barrier since the generation of the `config` we use above
-    # is not type-stable
-    return _jacobian_ad_forward_parabolic(semi, t0, u0_ode, du_ode, config)
-end
-
-function _jacobian_ad_forward_parabolic(semi, t0, u0_ode, du_ode, config)
-    new_semi = remake(semi, uEltype = eltype(config))
-    # Create anonymous function passed as first argument to `ForwardDiff.jacobian` to match
-    # `ForwardDiff.jacobian(f!, y::AbstractArray, x::AbstractArray,
-    #                       cfg::JacobianConfig = JacobianConfig(f!, y, x), check=Val{true}())`
-    J = ForwardDiff.jacobian(du_ode, u0_ode, config) do du_ode, u_ode
-        return Trixi.rhs_parabolic!(du_ode, u_ode, new_semi, t0)
-    end
-
-    return J
+    return _jacobian_ad_forward(rhs_parabolic!, semi, t0, u0_ode)
 end
 end # @muladd

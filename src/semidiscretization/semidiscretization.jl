@@ -439,46 +439,98 @@ which has separate hyperbolic and parabolic right-hand sides. Use
 function jacobian_fd(semi::AbstractSemidiscretization;
                      t0 = zero(real(semi)),
                      u0_ode = compute_coefficients(t0, semi))
+    # Work on plain arrays of real numbers so that we can perturb single entries,
+    # also for solvers such as `DGMulti` that store the solution as arrays of `SVector`s
+    u0_ode_plain, wrap = _plain_array_and_wrap(semi, u0_ode)
+
     # copy the initial state since it will be modified in the following
-    u_ode = copy(u0_ode)
-    du0_ode = similar(u_ode)
-    dup_ode = similar(u_ode)
-    dum_ode = similar(u_ode)
+    u_ode_plain = copy(u0_ode_plain)
+    du0_ode_plain = similar(u_ode_plain)
+    dup_ode_plain = similar(u_ode_plain)
+    dum_ode_plain = similar(u_ode_plain)
+    u_ode = wrap(u_ode_plain)
+    du0_ode = wrap(du0_ode_plain)
+    dup_ode = wrap(dup_ode_plain)
+    dum_ode = wrap(dum_ode_plain)
     rhs_semi! = default_rhs(semi)
 
     # compute residual of linearization state
     rhs_semi!(du0_ode, u_ode, semi, t0)
 
     # initialize Jacobian matrix
-    J = zeros(eltype(u_ode), length(u_ode), length(u_ode))
+    J = zeros(eltype(u_ode_plain), length(u_ode_plain), length(u_ode_plain))
 
     # use second order finite difference to estimate Jacobian matrix
-    for idx in eachindex(u0_ode)
+    for idx in eachindex(u0_ode_plain)
         # determine size of fluctuation
         # This is the approach used by FiniteDiff.jl to compute the
         # step size, which assures that the finite difference is accurate
         # for very small and very large absolute values `u0_ode[idx]`.
         # See https://github.com/trixi-framework/Trixi.jl/pull/2514#issuecomment-3190534904.
-        absstep = sqrt(eps(typeof(u0_ode[idx])))
+        absstep = sqrt(eps(typeof(u0_ode_plain[idx])))
         relstep = absstep
-        epsilon = max(relstep * abs(u0_ode[idx]), absstep)
+        epsilon = max(relstep * abs(u0_ode_plain[idx]), absstep)
 
         # plus fluctuation
-        u_ode[idx] = u0_ode[idx] + epsilon
+        u_ode_plain[idx] = u0_ode_plain[idx] + epsilon
         rhs_semi!(dup_ode, u_ode, semi, t0)
 
         # minus fluctuation
-        u_ode[idx] = u0_ode[idx] - epsilon
+        u_ode_plain[idx] = u0_ode_plain[idx] - epsilon
         rhs_semi!(dum_ode, u_ode, semi, t0)
 
         # restore linearization state
-        u_ode[idx] = u0_ode[idx]
+        u_ode_plain[idx] = u0_ode_plain[idx]
 
         # central second order finite difference
-        @. J[:, idx] = (dup_ode - dum_ode) / (2 * epsilon)
+        @views @. J[:, idx] = ($vec(dup_ode_plain) - $vec(dum_ode_plain)) /
+                              (2 * epsilon)
     end
 
     return J
+end
+
+# Return a plain array of real numbers with the entries of `u_ode` and a function `wrap`
+# that wraps plain arrays of the same shape (possibly with another real type, e.g.,
+# dual numbers of ForwardDiff.jl) in the data layout of `u_ode` expected by the
+# right-hand side of `semi`, without copying them. This is used to compute Jacobians
+# by finite differences and automatic differentiation.
+# The following version is for plain arrays.
+_plain_array_and_wrap(semi, u_ode) = (u_ode, identity)
+
+# unpack u if it is wrapped in VectorOfArray (mainly for DGMulti solvers)
+function _plain_array_and_wrap(semi, u_ode::VectorOfArray)
+    return _plain_array_and_wrap(semi, parent(u_ode))
+end
+
+# This version is specialized to `StructArray`s of `SVector`s used by some `DGMulti`
+# solvers. The plain array stores the variables in the last dimension.
+function _plain_array_and_wrap(semi, u_ode::StructArray)
+    u_ode_plain = similar(u_ode, eltype(eltype(u_ode)),
+                          (size(u_ode)..., nvariables(semi)))
+    for (v, u_v) in enumerate(StructArrays.components(u_ode))
+        u_ode_plain[.., v] = u_v
+    end
+
+    wrap = function (u_plain)
+        return StructArray{SVector{nvariables(semi), eltype(u_plain)}}(ntuple(v -> selectdim(u_plain,
+                                                                                             ndims(u_plain),
+                                                                                             v),
+                                                                              nvariables(semi)))
+    end
+
+    return u_ode_plain, wrap
+end
+
+# This version is specialized to arrays of `SVector`s used by some `DGMulti` solvers.
+function _plain_array_and_wrap(semi, u_ode::AbstractArray{<:SVector})
+    u_ode_plain = reinterpret(eltype(eltype(u_ode)), u_ode)
+
+    wrap = function (u_plain)
+        return reinterpret(SVector{nvariables(semi), eltype(u_plain)}, u_plain)
+    end
+
+    return u_ode_plain, wrap
 end
 
 """
@@ -496,99 +548,38 @@ function jacobian_ad_forward(semi::AbstractSemidiscretization;
     return jacobian_ad_forward(semi, t0, u0_ode)
 end
 
-# The following version is for plain arrays
 function jacobian_ad_forward(semi::AbstractSemidiscretization, t0, u0_ode)
-    du_ode = similar(u0_ode)
-    config = ForwardDiff.JacobianConfig(nothing, du_ode, u0_ode)
-
-    # Use a function barrier since the generation of the `config` we use above
-    # is not type-stable
-    return _jacobian_ad_forward(semi, t0, u0_ode, du_ode, config)
+    return _jacobian_ad_forward(_jacobian_rhs!, semi, t0, u0_ode)
 end
 
-function _jacobian_ad_forward(semi, t0, u0_ode, du_ode, config)
-    new_semi = remake(semi, uEltype = eltype(config))
-    rhs_semi! = default_rhs(new_semi)
-    # Create anonymous function passed as first argument to `ForwardDiff.jacobian` to match
-    # `ForwardDiff.jacobian(f!, y::AbstractArray, x::AbstractArray,
-    #                       cfg::JacobianConfig = JacobianConfig(f!, y, x), check=Val{true}())`
-    J = ForwardDiff.jacobian(du_ode, u0_ode, config) do du_ode, u_ode
-        return rhs_semi!(du_ode, u_ode, new_semi, t0)
-    end
-
-    return J
+# The right-hand side whose Jacobian is computed by `jacobian_ad_forward`
+@inline function _jacobian_rhs!(du_ode, u_ode, semi::AbstractSemidiscretization, t)
+    return default_rhs(semi)(du_ode, u_ode, semi, t)
 end
 
-# unpack u if it is wrapped in VectorOfArray (mainly for DGMulti solvers)
-jacobian_ad_forward(semi::AbstractSemidiscretization, t0, u0_ode::VectorOfArray) = jacobian_ad_forward(semi,
-                                                                                                       t0,
-                                                                                                       parent(u0_ode))
-
-# This version is specialized to `StructArray`s used by some `DGMulti` solvers.
-# We need to convert the numerical solution vectors since ForwardDiff cannot
-# handle arrays of `SVector`s.
-function jacobian_ad_forward(semi::AbstractSemidiscretization, t0, _u0_ode::StructArray)
-    u0_ode_plain = similar(_u0_ode, eltype(eltype(_u0_ode)),
-                           (size(_u0_ode)..., nvariables(semi)))
-    for (v, u_v) in enumerate(StructArrays.components(_u0_ode))
-        u0_ode_plain[.., v] = u_v
-    end
+# Compute the Jacobian of `rhs!(du_ode, u_ode, semi, t0)` with respect to `u_ode` at
+# `u0_ode` using forward mode automatic differentiation. This is used by
+# `jacobian_ad_forward` and `jacobian_ad_forward_parabolic`.
+function _jacobian_ad_forward(rhs!, semi, t0, u0_ode)
+    # ForwardDiff.jl needs plain arrays of real numbers, see `_plain_array_and_wrap`
+    u0_ode_plain, wrap = _plain_array_and_wrap(semi, u0_ode)
     du_ode_plain = similar(u0_ode_plain)
     config = ForwardDiff.JacobianConfig(nothing, du_ode_plain, u0_ode_plain)
 
     # Use a function barrier since the generation of the `config` we use above
     # is not type-stable
-    return _jacobian_ad_forward_structarrays(semi, t0, u0_ode_plain, du_ode_plain,
-                                             config)
+    return _jacobian_ad_forward(rhs!, semi, t0, u0_ode_plain, du_ode_plain, config,
+                                wrap)
 end
 
-function _jacobian_ad_forward_structarrays(semi, t0, u0_ode_plain, du_ode_plain, config)
+function _jacobian_ad_forward(rhs!, semi, t0, u0_ode_plain, du_ode_plain, config, wrap)
     new_semi = remake(semi, uEltype = eltype(config))
-    rhs_semi! = default_rhs(new_semi)
     # Create anonymous function passed as first argument to `ForwardDiff.jacobian` to match
     # `ForwardDiff.jacobian(f!, y::AbstractArray, x::AbstractArray,
     #                       cfg::JacobianConfig = JacobianConfig(f!, y, x), check=Val{true}())`
     J = ForwardDiff.jacobian(du_ode_plain, u0_ode_plain,
                              config) do du_ode_plain, u_ode_plain
-        u_ode = StructArray{SVector{nvariables(semi), eltype(config)}}(ntuple(v -> view(u_ode_plain,
-                                                                                        :,
-                                                                                        :,
-                                                                                        v),
-                                                                              nvariables(semi)))
-        du_ode = StructArray{SVector{nvariables(semi), eltype(config)}}(ntuple(v -> view(du_ode_plain,
-                                                                                         :,
-                                                                                         :,
-                                                                                         v),
-                                                                               nvariables(semi)))
-        return rhs_semi!(du_ode, u_ode, new_semi, t0)
-    end
-
-    return J
-end
-
-# This version is specialized to arrays of `StaticArray`s used by some `DGMulti` solvers.
-# We need to convert the numerical solution vectors since ForwardDiff cannot
-# handle arrays of `SVector`s.
-function jacobian_ad_forward(semi::AbstractSemidiscretization, t0,
-                             _u0_ode::AbstractArray{<:SVector})
-    u0_ode_plain = reinterpret(eltype(eltype(_u0_ode)), _u0_ode)
-    du_ode_plain = similar(u0_ode_plain)
-    config = ForwardDiff.JacobianConfig(nothing, du_ode_plain, u0_ode_plain)
-
-    # Use a function barrier since the generation of the `config` we use above
-    # is not type-stable
-    return _jacobian_ad_forward_staticarrays(semi, t0, u0_ode_plain, du_ode_plain,
-                                             config)
-end
-
-function _jacobian_ad_forward_staticarrays(semi, t0, u0_ode_plain, du_ode_plain, config)
-    new_semi = remake(semi, uEltype = eltype(config))
-    rhs_semi! = default_rhs(new_semi)
-    J = ForwardDiff.jacobian(du_ode_plain, u0_ode_plain,
-                             config) do du_ode_plain, u_ode_plain
-        u_ode = reinterpret(SVector{nvariables(semi), eltype(config)}, u_ode_plain)
-        du_ode = reinterpret(SVector{nvariables(semi), eltype(config)}, du_ode_plain)
-        return rhs_semi!(du_ode, u_ode, new_semi, t0)
+        return rhs!(wrap(du_ode_plain), wrap(u_ode_plain), new_semi, t0)
     end
 
     return J

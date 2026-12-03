@@ -244,6 +244,11 @@ end
             J = jacobian_ad_forward(semi)
             λ = eigvals(J)
             @test maximum(real, λ) < 7.0e-7
+
+            # Central finite differences with step size ~sqrt(eps) have round-off
+            # errors of the order of sqrt(eps) relative to the entries of `J`
+            J_fd = jacobian_fd(semi)
+            @test isapprox(J_fd, J; rtol = 1.0e-7)
         end
 
         @timed_testset "DGMulti: Euler, SBP & flux differencing" begin
@@ -268,6 +273,57 @@ end
             λ = eigvals(J)
             @test maximum(real, λ) < 7.0e-7
         end
+    end
+
+    @timed_testset "DGMulti: Linear advection-diffusion" begin
+        trixi_include(@__MODULE__,
+                      joinpath(EXAMPLES_DIR, "dgmulti_2d",
+                               "elixir_advection_diffusion_periodic.jl"),
+                      tspan = (0.0, 0.0), cells_per_dimension = (4, 4),
+                      equations = LinearScalarAdvectionEquation2D(1.0, 0.5))
+
+        J = jacobian_ad_forward(semi)
+        J_parabolic = jacobian_ad_forward_parabolic(semi)
+        semi_hyperbolic = SemidiscretizationHyperbolic(mesh, equations,
+                                                       initial_condition, dg;
+                                                       boundary_conditions = boundary_condition_periodic)
+        J_hyperbolic = jacobian_ad_forward(semi_hyperbolic)
+        n = nvariables(semi) * Trixi.ndofs(semi)
+        @test size(J) == size(J_parabolic) == (n, n)
+        # The Jacobian of the full right-hand side is the sum of the Jacobians of
+        # the hyperbolic and the parabolic parts
+        @test J ≈ J_hyperbolic + J_parabolic
+        # Central finite differences with step size ~sqrt(eps) have round-off
+        # errors of the order of sqrt(eps) relative to the entries of `J`
+        @test isapprox(jacobian_fd(semi_hyperbolic), J_hyperbolic; rtol = 1.0e-7)
+        @test !isapprox(J, J_hyperbolic)
+
+        λ = eigvals(J)
+        @test maximum(real, λ) < 10 * sqrt(eps(real(semi)))
+
+        λ_parabolic = eigvals(J_parabolic)
+        # Parabolic spectrum is real and non-positive
+        @test maximum(real, λ_parabolic) < 10 * sqrt(eps(real(semi)))
+        @test maximum(abs ∘ imag, λ_parabolic) < 10 * sqrt(eps(real(semi)))
+    end
+
+    @timed_testset "DGMulti: Navier-Stokes" begin
+        trixi_include(@__MODULE__,
+                      joinpath(EXAMPLES_DIR, "dgmulti_2d",
+                               "elixir_navierstokes_convergence.jl"),
+                      tspan = (0.0, 0.0), cells_per_dimension = (2, 2))
+
+        J = jacobian_ad_forward(semi)
+        J_parabolic = jacobian_ad_forward_parabolic(semi)
+        semi_hyperbolic = SemidiscretizationHyperbolic(mesh, equations,
+                                                       initial_condition, dg;
+                                                       boundary_conditions,
+                                                       source_terms = source_terms_navier_stokes_convergence_test)
+        J_hyperbolic = jacobian_ad_forward(semi_hyperbolic)
+        n = nvariables(semi) * Trixi.ndofs(semi)
+        @test size(J) == size(J_parabolic) == (n, n)
+        @test J ≈ J_hyperbolic + J_parabolic
+        @test !isapprox(J, J_hyperbolic)
     end
 
     @timed_testset "TreeMesh: Navier-Stokes" begin
