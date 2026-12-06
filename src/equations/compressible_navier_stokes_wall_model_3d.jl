@@ -78,21 +78,31 @@ end
 # Direction of the face of an element opposite to the face `direction`
 @inline opposite_direction(direction) = direction + (isodd(direction) ? 1 : -1)
 
+# Number of faces of each element, i.e., 6 for the hexahedral elements of a
+# `P4estMesh{3}` independent of the polynomial degree and the mapping of the elements
+@inline n_faces(mesh::P4estMesh) = 2 * ndims(mesh)
+
+# Linear index of the face `direction` (see `indices2direction`) of `element` in
+# `face_to_interface`
+@inline function face_index(direction, element, mesh::P4estMesh)
+    return direction + n_faces(mesh) * (element - 1)
+end
+
 # Map the faces of the elements of a `P4estMesh{3}` to the conforming interfaces, i.e.,
-# `face_to_interface[direction + 6 * (element - 1)]` is `interface` if `element` is the
-# primary element (side 1) of `interface` and `-interface` if it is the secondary element.
-# Faces at boundaries, mortars, and MPI interfaces are mapped to zero.
+# `face_to_interface[face_index(direction, element, mesh)]` is `interface` if `element` is
+# the primary element (side 1) of `interface` and `-interface` if it is the secondary
+# element. Faces at boundaries, mortars, and MPI interfaces are mapped to zero.
 function update_face_to_interface!(face_to_interface, mesh::P4estMesh{3}, dg::DG, cache)
     (; interfaces) = cache
-    resize!(face_to_interface, 6 * nelements(dg, cache))
+    resize!(face_to_interface, n_faces(mesh) * nelements(dg, cache))
     fill!(face_to_interface, 0)
 
     @threaded for interface in eachinterface(dg, cache)
         for side in 1:2
             element = interfaces.neighbor_ids[side, interface]
             direction = indices2direction(interfaces.node_indices[side, interface])
-            face_to_interface[direction + 6 * (element - 1)] = side == 1 ? interface :
-                                                               -interface
+            face = face_index(direction, element, mesh)
+            face_to_interface[face] = side == 1 ? interface : -interface
         end
     end
 
@@ -164,19 +174,21 @@ end
             return index
         end
     end
+
     return element, node_indices_opposite, node_indices_opposite
 end
 
 # `input_element = 2`: The input points are nodes of the second element off the wall, i.e.,
 # of the neighbor across the conforming interface at the face opposite to the wall
 @inline function input_second_element_3d(element, direction_index, face_to_interface,
-                                         interfaces)
-    face = opposite_direction(direction_index) + 6 * (element - 1)
+                                         interfaces, mesh::P4estMesh{3})
+    face = face_index(opposite_direction(direction_index), element, mesh)
     interface = abs(face_to_interface[face])
     side = face_to_interface[face] > 0 ? 1 : 2
     neighbor = interfaces.neighbor_ids[3 - side, interface]
     node_indices_own = interfaces.node_indices[side, interface]
     node_indices_neighbor = interfaces.node_indices[3 - side, interface]
+
     return neighbor, node_indices_own, node_indices_neighbor
 end
 
@@ -201,7 +213,7 @@ function calc_boundary_flux!(cache, u_transformed, t,
         for boundary_index in boundary_condition_indices
             element = boundaries.neighbor_ids[boundary_index]
             direction_index = indices2direction(boundaries.node_indices[boundary_index])
-            face = opposite_direction(direction_index) + 6 * (element - 1)
+            face = face_index(opposite_direction(direction_index), element, mesh)
             if iszero(face_to_interface[face])
                 error("`WallModel` with `input_element = 2` requires a conforming " *
                       "neighbor on the same MPI rank across the face of each wall " *
@@ -230,7 +242,8 @@ function calc_boundary_flux!(cache, u_transformed, t,
             element_input, node_indices_own, node_indices_input = input_second_element_3d(element,
                                                                                           direction_index,
                                                                                           face_to_interface,
-                                                                                          interfaces)
+                                                                                          interfaces,
+                                                                                          mesh)
         else
             element_input, node_indices_own, node_indices_input = input_first_element_3d(element,
                                                                                          node_indices)
