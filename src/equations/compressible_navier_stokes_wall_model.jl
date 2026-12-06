@@ -1,0 +1,122 @@
+# By default, Julia/LLVM does not use fused multiply-add operations (FMAs).
+# Since these FMAs can increase the performance of many numerical algorithms,
+# we need to opt-in explicitly.
+# See https://ranocha.de/blog/Optimizing_EC_Trixi for further details.
+@muladd begin
+#! format: noindent
+
+"""
+    friction_velocity(velocity_parallel, wall_distance, kinematic_viscosity, law)
+
+Compute the friction velocity ``u_\\tau`` from the law of the wall `law`, e.g.,
+[`LawOfTheWallReichardt`](@ref), for the velocity `velocity_parallel` parallel to the wall
+at the distance `wall_distance` from the wall. The `law` must implement
+`velocity_plus(y_plus, law)` and its derivative `velocity_plus_derivative(y_plus, law)`.
+"""
+@inline function friction_velocity(velocity_parallel, wall_distance,
+                                   kinematic_viscosity, law)
+    # The law of the wall `u⁺ = u⁺(y⁺)` with `u⁺ = u_parallel / u_tau` and
+    # `y⁺ = y * u_tau / nu` implies `y⁺ * u⁺(y⁺) = u_parallel * y / nu`, which is
+    # solved for `y⁺` by Newton's method.
+    reynolds_number = velocity_parallel * wall_distance / kinematic_viscosity
+    if reynolds_number <= 0
+        return zero(reynolds_number)
+    end
+
+    # Start from the solution for the viscous sublayer `u⁺ = y⁺`. Newton's method
+    # converges monotonically after the first step if `y⁺ * u⁺(y⁺)` is increasing
+    # and convex, as for `LawOfTheWallReichardt`.
+    y_plus = sqrt(reynolds_number)
+    tolerance = sqrt(eps(typeof(reynolds_number)))
+    for _ in 1:50
+        u_plus = velocity_plus(y_plus, law)
+        derivative = u_plus + y_plus * velocity_plus_derivative(y_plus, law)
+        increment = (y_plus * u_plus - reynolds_number) / derivative
+        y_plus -= increment
+        if abs(increment) <= tolerance * y_plus
+            break
+        end
+    end
+
+    return y_plus * kinematic_viscosity / wall_distance
+end
+
+@doc raw"""
+    WallModel(law = LawOfTheWallReichardt(); input_element = 2)
+
+Wall-stress model for wall-modeled large eddy simulations following
+- A. Frère, C. Carton de Wiart, K. Hillewaert, P. Chatelain, G. Winckelmans (2017)
+  Application of wall-models to discontinuous Galerkin LES
+  [DOI: 10.1063/1.4998977](https://doi.org/10.1063/1.4998977)
+
+Use it as the velocity boundary condition of [`BoundaryConditionNavierStokesWall`](@ref)
+with an [`Adiabatic`](@ref) heat boundary condition, together with
+[`boundary_condition_slip_wall`](@ref) for the hyperbolic part, e.g.,
+```julia
+boundary_condition = BoundaryConditionNavierStokesWall(WallModel(),
+                                                       Adiabatic((x, t, equations) -> 0.0))
+```
+
+Instead of resolving the steep velocity gradients at the wall, the wall is treated as a
+slip wall (see [`Slip`](@ref)) and the wall shear stress ``\tau_w`` is prescribed via the
+parabolic flux. It acts against the velocity ``u_\parallel`` parallel to the wall at an input
+point with distance ``y`` from the wall. The friction velocity ``u_\tau = \sqrt{\tau_w / \rho}``
+is computed from `law` by solving ``u_\parallel / u_\tau = u^+(y u_\tau / \nu)``, where the
+density ``\rho`` and the kinematic viscosity ``\nu`` are evaluated at the input point.
+The wall model is evaluated at each node and stage without averaging in space or time.
+
+The input points are the nodes of the face of the wall-adjacent element opposite to the
+wall, i.e., their wall distance is the height of the wall-adjacent element.
+- `input_element = 2` (default): Use the solution of the second element off the wall, i.e.,
+  of the neighbor across this face, as recommended by Frère et al. (2017). The wall-adjacent
+  element then acts as a buffer element, for which they recommend an even polynomial degree.
+  The neighbor must be a conforming neighbor on the same MPI rank. Thus, this does not work
+  with mortars (e.g., from AMR) between the first and second element off the wall or with
+  elements that have walls on opposite faces.
+- `input_element = 1`: Use the solution of the wall-adjacent element at the same points.
+  This needs no data of other elements, but the input is taken from the element that is
+  most affected by the under-resolution of the flow near the wall.
+
+The wall is at rest, so the wall shear stress does no work and the normal energy flux is
+the prescribed normal heat flux. The kinetic energy removed by the wall shear stress thus
+becomes internal energy, which models the dissipation in the unresolved layer at the wall.
+
+!!! warning "Experimental implementation"
+    This is an experimental feature and may change in future releases.
+    Currently, it is only implemented for the [`CompressibleNavierStokesDiffusion2D`](@ref)
+    equations on a [`P4estMesh`](@ref) in 2D on CPUs and for adiabatic walls.
+"""
+struct WallModel{Law}
+    law::Law
+    input_element::Int
+    # Buffer for the map from element faces to conforming interfaces. It is updated in
+    # each call of `calc_boundary_flux!` to support changes of the mesh.
+    face_to_interface::Vector{Int}
+end
+
+function WallModel(law = LawOfTheWallReichardt(); input_element = 2)
+    if !(input_element in (1, 2))
+        throw(ArgumentError("`input_element` must be 1 or 2, but it is $input_element"))
+    end
+    return WallModel(law, input_element, Int[])
+end
+
+function Base.show(io::IO, wall_model::WallModel)
+    print(io, "WallModel(", wall_model.law, "; input_element = ",
+          wall_model.input_element, ")")
+    return nothing
+end
+
+# The `Divergence` stage needs the solution away from the wall, which is not passed to
+# boundary conditions. Thus, it is implemented in specialized methods of
+# `calc_boundary_flux!`, see `compressible_navier_stokes_wall_model_2d.jl`.
+function (boundary_condition::BoundaryConditionNavierStokesWall{<:WallModel})(flux_inner,
+                                                                              u_inner,
+                                                                              gradients_inner,
+                                                                              normal::AbstractVector,
+                                                                              x, t,
+                                                                              operator_type::Divergence,
+                                                                              equations)
+    throw(ArgumentError("`WallModel` is only implemented for the `P4estMesh` in 2D"))
+end
+end # @muladd

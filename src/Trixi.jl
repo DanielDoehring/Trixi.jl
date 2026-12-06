@@ -285,7 +285,7 @@ export boundary_condition_do_nothing,
        boundary_condition_slip_wall,
        boundary_condition_wall,
        BoundaryConditionNavierStokesWall,
-       NoSlip, Slip,
+       NoSlip, Slip, WallModel, LawOfTheWallReichardt,
        Adiabatic, Isothermal,
        BoundaryConditionCoupled, BoundaryConditionCoupledP4est
 
