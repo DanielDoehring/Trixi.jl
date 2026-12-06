@@ -134,19 +134,21 @@ function calc_boundary_flux!(cache, u_transformed, t,
     if input_element == 2
         reinit_face_to_interface!(face_to_interface, mesh, dg, cache)
 
-        # Check before the threaded loop that each wall element has a conforming neighbor
-        # across its face opposite to the wall to throw an error with a helpful message
-        for boundary_index in boundary_condition_indices
+        # Elements without a conforming neighbor on the same MPI rank across the face
+        # opposite to the wall fall back to `input_element = 1`, see below. Check this
+        # before the threaded loop to warn (only once) outside of it.
+        any_fallback = any(boundary_condition_indices) do boundary_index
             element = boundaries.neighbor_ids[boundary_index]
             direction_index = indices2direction(boundaries.node_indices[boundary_index])
             face = face_index(opposite_direction(direction_index), element, mesh)
-            if iszero(face_to_interface[face])
-                error("`WallModel` with `input_element = 2` requires a conforming " *
-                      "neighbor on the same MPI rank across the face of each wall " *
-                      "element opposite to the wall, but element $element has a " *
-                      "mortar, an MPI interface, or a boundary there. " *
-                      "Use `input_element = 1` instead.")
-            end
+            return iszero(face_to_interface[face])
+        end
+        if any_fallback
+            @warn("`WallModel` with `input_element = 2` requires a conforming neighbor "*
+                  "on the same MPI rank across the face of each wall element opposite "*
+                  "to the wall, but some wall elements have a mortar, an MPI interface, "*
+                  "or a boundary there. These elements use `input_element = 1` instead.",
+                  maxlog=1)
         end
     end
 
@@ -163,8 +165,12 @@ function calc_boundary_flux!(cache, u_transformed, t,
         normal_dimension = (direction_index + 1) >> 1
 
         # Element containing the input points and the indexing of the face of the wall
-        # element opposite to the wall in the wall element and in this input element
-        if input_element == 2
+        # element opposite to the wall in the wall element and in this input element.
+        # Fall back to `input_element = 1` if there is no conforming neighbor on the same
+        # MPI rank across the face opposite to the wall.
+        if input_element == 2 &&
+           !iszero(face_to_interface[face_index(opposite_direction(direction_index),
+                                                element, mesh)])
             element_input, node_indices_own, node_indices_input = input_second_element_3d(element,
                                                                                           direction_index,
                                                                                           face_to_interface,

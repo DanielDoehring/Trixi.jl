@@ -1564,11 +1564,12 @@ end
         @test max_error < 1.0e-13
     end
 
-    # With a single layer of elements, there is no second element off the walls
+    # With a single layer of elements, there is no second element off the walls, so
+    # `input_element = 2` falls back to `input_element = 1` with a warning
     equations_parabolic = CompressibleNavierStokesDiffusion3D(equations, mu = 0.01,
                                                               Prandtl = 0.72)
     heat_bc = Adiabatic((x, t, equations) -> 0.0)
-    for input_element in (1, 2)
+    du_odes = map((1, 2)) do input_element
         boundary_condition = BoundaryConditionNavierStokesWall(WallModel(input_element = input_element),
                                                                heat_bc)
         semi = semidiscretization_wall_model((4, 1, 2), equations_parabolic,
@@ -1576,12 +1577,17 @@ end
         u_ode = Trixi.compute_coefficients(0.0, semi)
         du_ode = similar(u_ode)
         if input_element == 1
-            Trixi.rhs_parabolic!(du_ode, u_ode, semi, 0.0)
-            @test all(isfinite, du_ode)
+            @test_logs Trixi.rhs_parabolic!(du_ode, u_ode, semi, 0.0)
         else
-            @test_throws ErrorException Trixi.rhs_parabolic!(du_ode, u_ode, semi, 0.0)
+            @test_logs (:warn, r"These elements use `input_element = 1` instead") Trixi.rhs_parabolic!(du_ode,
+                                                                                                       u_ode,
+                                                                                                       semi,
+                                                                                                       0.0)
         end
+        return du_ode
     end
+    @test all(isfinite, du_odes[1])
+    @test du_odes[2] == du_odes[1]
 end
 
 @testitem "Parabolic3D: P4estMesh3D: elixir_navierstokes_channel_flow_wall_model.jl" setup=[

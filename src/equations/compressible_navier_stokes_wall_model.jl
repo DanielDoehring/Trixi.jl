@@ -70,9 +70,9 @@ wall, i.e., their wall distance is the height of the wall-adjacent element.
 - `input_element = 2` (default): Use the solution of the second element off the wall, i.e.,
   of the neighbor across this face, as recommended by Frère et al. (2017). The wall-adjacent
   element then acts as a buffer element, for which they recommend an even polynomial degree.
-  The neighbor must be a conforming neighbor on the same MPI rank. Thus, this does not work
-  with mortars (e.g., from AMR) or MPI interfaces between the first and second element off
-  the wall or with elements that have walls on opposite faces.
+  The neighbor must be a conforming neighbor on the same MPI rank. Wall elements with a
+  mortar (e.g., from AMR), an MPI interface, or another boundary at this face fall back to
+  `input_element = 1` (with a warning that is printed once).
 - `input_element = 1`: Use the solution of the wall-adjacent element at the same points.
   This needs no data of other elements, but the input is taken from the element that is
   most affected by the under-resolution of the flow near the wall.
