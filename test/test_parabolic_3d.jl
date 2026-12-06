@@ -1591,8 +1591,20 @@ end
                                  "elixir_navierstokes_channel_flow_wall_model.jl"),
                         trees_per_dimension=(4, 4, 2),
                         tspan=(0.0, 0.01),
-                        l2=[0.0, 0.0, 0.0, 0.0, 0.0],
-                        linf=[0.0, 0.0, 0.0, 0.0, 0.0])
+                        l2=[
+                            0.0016072469911080976,
+                            2.316668037042261,
+                            1.3093913838061795,
+                            2.8189960007565498,
+                            287.2925358154023
+                        ],
+                        linf=[
+                            0.006386003801212681,
+                            12.45867172210335,
+                            6.849992051276621,
+                            13.443498561264356,
+                            1140.4114956011908
+                        ])
     # Ensure that we do not have excessive memory allocations
     # (e.g., from type instabilities)
     @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)

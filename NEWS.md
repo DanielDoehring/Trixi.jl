@@ -47,10 +47,6 @@ for human readability.
   `CompressibleNavierStokesDiffusion3D` on `P4estMesh{3}`es (CPU only).
 
 #### Changed
-- Parabolic boundary conditions on `P4estMesh`es (CPU) now receive the transformed
-  solution at the boundary node as `u_inner` also in the `Divergence` stage, as on
-  `DGMultiMesh`es, instead of the normal parabolic flux, which is still passed as
-  `flux_inner`. On GPUs, `u_inner` is `nothing` in the `Divergence` stage.
 - Fixes non-periodic boundary conditions for `FDSBP` solvers on `TreeMesh{1}` and
   `TreeMesh{2}`, which failed with a `MethodError` since v0.15.7 ([#3490]).
 - `SurfaceIntegralUpwind(splitting)` now returns the equivalent

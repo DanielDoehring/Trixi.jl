@@ -1104,8 +1104,9 @@ end
 
 # Iterate over tuples of boundary condition types and associated indices
 # in a type-stable way using "lispy tuple programming".
-# The transformed solution `u_transformed` is passed to the boundary conditions as
-# `u_inner` in both the `Gradient` and the `Divergence` stage, see `calc_boundary_flux!`.
+# The transformed solution `u_transformed` is passed along for boundary conditions that
+# need the solution away from the boundary in specialized methods of
+# `calc_boundary_flux!`, see, e.g., `WallModel`.
 function calc_boundary_flux_by_type!(cache, u_transformed, t, BCs::NTuple{N, Any},
                                      BC_indices::NTuple{N, Vector{Int}},
                                      operator_type,
@@ -1143,7 +1144,19 @@ function calc_boundary_flux_by_type!(cache, u_transformed, t,
     return nothing
 end
 
-function calc_boundary_flux!(cache, u_transformed, t,
+# Most boundary conditions only need the data at the boundary nodes, i.e., they do not
+# need `u_transformed`
+function calc_boundary_flux!(cache, u_transformed, t, boundary_condition_parabolic,
+                             boundary_condition_indices, operator_type,
+                             mesh::P4estMesh, equations_parabolic,
+                             surface_integral, dg::DG)
+    calc_boundary_flux!(cache, t, boundary_condition_parabolic,
+                        boundary_condition_indices, operator_type,
+                        mesh, equations_parabolic, surface_integral, dg)
+    return nothing
+end
+
+function calc_boundary_flux!(cache, t,
                              boundary_condition_parabolic, # works with Dict types
                              boundary_condition_indices,
                              operator_type, mesh::P4estMesh{2},
@@ -1158,7 +1171,6 @@ function calc_boundary_flux!(cache, u_transformed, t,
     @boundscheck begin
         check_axes(boundaries, equations_parabolic, dg, cache)
         check_axes(cache.elements, equations_parabolic, dg, cache)
-        check_axes(u_transformed, mesh, equations_parabolic, dg, cache)
         check_axes_surface_flux_values(surface_flux_values, mesh,
                                        equations_parabolic, dg, cache)
     end
@@ -1182,26 +1194,19 @@ function calc_boundary_flux!(cache, u_transformed, t,
             i_node = i_node_start
             j_node = j_node_start
             for node_index in eachnode(dg)
-                # Extract data from the boundary container. In the `Gradient` stage, this
-                # is the transformed solution. In the `Divergence` stage, this is the
-                # parabolic flux dotted with the outward normal direction, see
-                # `prolong2boundaries!`.
-                # TODO: revisit if we want more general boundary treatments.
-                # This assumes the gradient numerical flux at the boundary is the gradient variable,
-                # which is consistent with BR1, LDG.
-                flux_inner = get_node_vars(boundaries.u, equations_parabolic, dg,
-                                           node_index, boundary_index)
-
-                # The transformed solution at the boundary node is passed in both stages,
-                # e.g., for boundary conditions prescribing a state-dependent normal flux
-                # in the `Divergence` stage such as `RadiativeAdiabatic`.
-                u_inner = get_node_vars(u_transformed, equations_parabolic, dg,
-                                        i_node, j_node, element)
+                # Extract solution data from boundary container
+                u_inner = get_node_vars(boundaries.u, equations_parabolic, dg,
+                                        node_index, boundary_index)
 
                 # Outward-pointing normal direction (not normalized)
                 normal_direction = get_normal_direction(direction_index,
                                                         contravariant_vectors,
                                                         i_node, j_node, element)
+
+                # TODO: revisit if we want more general boundary treatments.
+                # This assumes the gradient numerical flux at the boundary is the gradient variable,
+                # which is consistent with BR1, LDG.
+                flux_inner = u_inner
 
                 # Coordinates at boundary node
                 x = get_node_coords(node_coordinates, equations_parabolic, dg,
