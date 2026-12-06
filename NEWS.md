@@ -40,6 +40,11 @@ for human readability.
 - `ParabolicFormulationLocalDG` is now supported for `DGMulti` solvers, i.e., the
   alternating one-sided LDG fluxes for the gradient and the divergence are available
   on `DGMultiMesh` ([#3324]).
+- The new velocity boundary condition `WallModel` for `BoundaryConditionNavierStokesWall`
+  is an experimental wall-stress model for wall-modeled large eddy simulations following
+  Frère et al. (2017). It prescribes the wall shear stress computed from a law of the
+  wall, e.g., `LawOfTheWallReichardt`. Currently, it is available for adiabatic walls of
+  `CompressibleNavierStokesDiffusion2D` on `P4estMesh{2}`es.
 
 #### Changed
 - Fixes non-periodic boundary conditions for `FDSBP` solvers on `TreeMesh{1}` and
