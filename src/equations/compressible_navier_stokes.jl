@@ -33,8 +33,9 @@ Creates a wall-type boundary conditions for the compressible Navier-Stokes equat
 [`CompressibleNavierStokesDiffusion1D`](@ref), [`CompressibleNavierStokesDiffusion2D`](@ref), and
 [`CompressibleNavierStokesDiffusion3D`](@ref).
 The fields `boundary_condition_velocity` and `boundary_condition_heat_flux` are intended
-to be boundary condition types such as the [`NoSlip`](@ref) velocity boundary condition and the
-[`Adiabatic`](@ref) or [`Isothermal`](@ref) heat boundary condition.
+to be boundary condition types such as the [`NoSlip`](@ref), [`Slip`](@ref), or
+[`WallModel`](@ref) velocity boundary condition and the [`Adiabatic`](@ref) or
+[`Isothermal`](@ref) heat boundary condition.
 """
 struct BoundaryConditionNavierStokesWall{V, H}
     boundary_condition_velocity::V
@@ -56,22 +57,40 @@ end
 """
     struct Slip
 
-Creates a symmetric velocity boundary condition which eliminates any normal velocity gradients across the boundary, i.e.,
-allows only the tangential velocity gradients to be non-zero.
-When combined with the heat boundary condition [`Adiabatic`](@ref), this creates a truly symmetric boundary condition.
-Any boundary on which this combined boundary condition is applied thus acts as a symmetry plane for the flow.
-In contrast to the [`NoSlip`](@ref) boundary condition, `Slip` does not require a function to be supplied.
+Velocity boundary condition for a free-slip wall or a symmetry plane, to be used with
+[`BoundaryConditionNavierStokesWall`](@ref) and the [`Adiabatic`](@ref) heat boundary
+condition. In contrast to the [`NoSlip`](@ref) boundary condition, `Slip` does not require
+a function to be supplied.
 
-The (purely) hyperbolic equivalent boundary condition is [`boundary_condition_slip_wall`](@ref) which
-permits only tangential velocities.
+The fluid may slip along the wall, but must not flow through it. Thus, the wall exerts
+no shear stress on the fluid:
+- In the computation of the gradients, the velocity at the wall is the interior velocity
+  mirrored at the wall, i.e., its normal component is reversed and its tangential component
+  is kept. Thus, the normal velocity vanishes at the wall (weakly) and the tangential
+  velocity is not altered.
+- In the divergence of the parabolic fluxes, the normal viscous stresses, i.e., the momentum
+  components of the parabolic flux normal to the wall, are set to zero. Thus, the normal
+  energy flux is the normal heat flux prescribed by [`Adiabatic`](@ref).
 
-This boundary condition can also be employed as a reflective wall.
+For the hyperbolic part, use the corresponding inviscid boundary condition
+[`boundary_condition_slip_wall`](@ref), which permits only tangential velocities.
+Together with an [`Adiabatic`](@ref) wall with zero heat flux, the boundary acts as a
+symmetry plane of the flow. It can also be used as a reflective wall, i.e., a wall at which
+the boundary layer is neglected.
 
-Note that in 1D this degenerates to the [`NoSlip`](@ref) boundary condition which must be used instead.
+The wall-stress model [`WallModel`](@ref) for wall-modeled large eddy simulations is
+a `Slip` wall with a modeled wall shear stress: The gradients are computed as for `Slip`,
+but instead of a vanishing wall shear stress, the wall shear stress computed from a law of
+the wall, e.g., [`LawOfTheWallReichardt`](@ref), is prescribed in the divergence of the
+parabolic fluxes. In contrast, [`NoSlip`](@ref) walls require resolving the steep
+velocity gradients in the boundary layer.
+
+Note that in 1D this degenerates to the [`NoSlip`](@ref) boundary condition with zero
+velocity, which must be used instead.
 
 !!! note
-    Currently this (velocity) boundary condition is only implemented for
-    [`P4estMesh`](@ref) and [`GradientVariablesPrimitive`](@ref).
+    Currently, this (velocity) boundary condition is only implemented for
+    [`P4estMesh`](@ref)es and [`DGMultiMesh`](@ref)es in 2D and 3D.
 """
 struct Slip end
 

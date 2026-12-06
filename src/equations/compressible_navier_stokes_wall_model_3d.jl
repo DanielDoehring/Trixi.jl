@@ -146,6 +146,40 @@ end
     return i, j
 end
 
+# The input points of `WallModel` are the nodes of the face of the wall element opposite to
+# the wall. The following functions return the element containing the input points as well
+# as the `node_indices` of this face in the wall element (`node_indices_own`) and in the
+# element containing the input points (`node_indices_input`), see `calc_boundary_flux!`.
+
+# `input_element = 1`: The input points are nodes of the wall element itself. The face
+# opposite to the wall has the `node_indices` of the wall face with `Begin` and `End`
+# swapped.
+@inline function input_first_element_3d(element, node_indices::NTuple{3, NodeIndex.T})
+    node_indices_opposite = map(node_indices) do index
+        if index === NodeIndex.Begin
+            return NodeIndex.End
+        elseif index === NodeIndex.End
+            return NodeIndex.Begin
+        else
+            return index
+        end
+    end
+    return element, node_indices_opposite, node_indices_opposite
+end
+
+# `input_element = 2`: The input points are nodes of the second element off the wall, i.e.,
+# of the neighbor across the conforming interface at the face opposite to the wall
+@inline function input_second_element_3d(element, direction_index, face_to_interface,
+                                         interfaces)
+    face = opposite_direction(direction_index) + 6 * (element - 1)
+    interface = abs(face_to_interface[face])
+    side = face_to_interface[face] > 0 ? 1 : 2
+    neighbor = interfaces.neighbor_ids[3 - side, interface]
+    node_indices_own = interfaces.node_indices[side, interface]
+    node_indices_neighbor = interfaces.node_indices[3 - side, interface]
+    return neighbor, node_indices_own, node_indices_neighbor
+end
+
 # Specialized `Divergence` stage of the wall model, which needs the solution away from the
 # wall, see `WallModel`. The general method is in `solvers/dgsem_p4est/dg_3d_parabolic.jl`.
 function calc_boundary_flux!(cache, u_transformed, t,
@@ -190,19 +224,16 @@ function calc_boundary_flux!(cache, u_transformed, t,
         # Coordinate direction normal to the wall, see `indices2direction`
         normal_dimension = (direction_index + 1) >> 1
 
-        # Second element off the wall and the indexing of the interface between the
-        # wall element (`node_indices_own`) and this neighbor (`node_indices_neighbor`)
+        # Element containing the input points and the indexing of the face of the wall
+        # element opposite to the wall in the wall element and in this input element
         if input_element == 2
-            face = opposite_direction(direction_index) + 6 * (element - 1)
-            interface = abs(face_to_interface[face])
-            side = face_to_interface[face] > 0 ? 1 : 2
-            neighbor = interfaces.neighbor_ids[3 - side, interface]
-            node_indices_own = interfaces.node_indices[side, interface]
-            node_indices_neighbor = interfaces.node_indices[3 - side, interface]
+            element_input, node_indices_own, node_indices_input = input_second_element_3d(element,
+                                                                                          direction_index,
+                                                                                          face_to_interface,
+                                                                                          interfaces)
         else
-            # Not used since the input points are nodes of the wall element
-            neighbor = element
-            node_indices_own = node_indices_neighbor = node_indices
+            element_input, node_indices_own, node_indices_input = input_first_element_3d(element,
+                                                                                         node_indices)
         end
 
         for j in eachnode(dg), i in eachnode(dg)
@@ -221,19 +252,15 @@ function calc_boundary_flux!(cache, u_transformed, t,
             indices_input = Base.setindex(indices_input,
                                           n_nodes + 1 - indices_input[normal_dimension],
                                           normal_dimension)
-            if input_element == 2
-                # The same point as node of the second element off the wall
-                i_surface, j_surface = surface_node_indices_3d(node_indices_own,
-                                                               indices_input, n_nodes)
-                indices_neighbor = element_node_indices_3d(node_indices_neighbor,
-                                                           i_surface, j_surface,
+            # The same point as node of the input element
+            i_surface, j_surface = surface_node_indices_3d(node_indices_own,
+                                                           indices_input,
                                                            n_nodes)
-                u_input = get_node_vars(u_transformed, equations_parabolic, dg,
-                                        indices_neighbor..., neighbor)
-            else
-                u_input = get_node_vars(u_transformed, equations_parabolic, dg,
-                                        indices_input..., element)
-            end
+            indices_element_input = element_node_indices_3d(node_indices_input,
+                                                            i_surface, j_surface,
+                                                            n_nodes)
+            u_input = get_node_vars(u_transformed, equations_parabolic, dg,
+                                    indices_element_input..., element_input)
 
             # Outward-pointing normal direction (not normalized)
             normal_direction = get_normal_direction(direction_index,

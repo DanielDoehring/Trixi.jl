@@ -1548,7 +1548,8 @@ end
 ] tags=[:misc_part1] begin
     using Trixi: velocity_plus, velocity_plus_derivative, friction_velocity,
                  boundary_flux_wall_model, opposite_direction, index_to_start_step_3d,
-                 element_node_indices_3d, surface_node_indices_3d
+                 element_node_indices_3d, surface_node_indices_3d,
+                 input_first_element_3d
 
     law = LawOfTheWallReichardt()
     @test law.kappa == 0.38
@@ -1678,6 +1679,21 @@ end
                 indices .+= [step_i for (_, step_i, _) in starts_steps]
             end
             indices .+= [step_j for (_, _, step_j) in starts_steps]
+        end
+
+        # For `input_element = 1`, the input points are the nodes of the wall element
+        # opposite to the wall nodes
+        element_input, node_indices_own, node_indices_input = input_first_element_3d(7,
+                                                                                     node_indices)
+        @test element_input == 7
+        @test node_indices_own == node_indices_input
+        @test all(Iterators.product(index_range, index_range)) do (i, j)
+            indices_wall = element_node_indices_3d(node_indices, i, j, n_nodes)
+            indices_expected = Base.setindex(indices_wall,
+                                             n_nodes + 1 - indices_wall[normal_dimension],
+                                             normal_dimension)
+            return element_node_indices_3d(node_indices_input, i, j, n_nodes) ==
+                   indices_expected
         end
     end
 end
