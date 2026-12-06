@@ -84,7 +84,7 @@ boundary_condition_wall_model = BoundaryConditionNavierStokesWall(WallModel(law_
 # collect turbulence statistics.
 tspan = (0.0, 5.0)
 
-trixi_include(joinpath(@__DIR__, "elixir_navierstokes_channel_flow.jl"),
+trixi_include(@__MODULE__, joinpath(@__DIR__, "elixir_navierstokes_channel_flow.jl"),
               equations = equations, equations_parabolic = equations_parabolic,
               initial_condition = initial_condition_channel_flow_wall_model,
               polydeg = polydeg, mesh = mesh,
