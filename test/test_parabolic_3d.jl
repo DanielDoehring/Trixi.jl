@@ -1490,6 +1490,7 @@ end
                                                                heat_bc)
         semi = semidiscretization_wall_model((4, 3, 2), equations_parabolic,
                                              boundary_condition)
+        (; mesh) = semi
         (; boundaries) = semi.cache
         (; node_coordinates, contravariant_vectors, surface_flux_values) = semi.cache.elements
         n_nodes = Trixi.nnodes(solver)
@@ -1534,7 +1535,7 @@ end
             shift = direction == 3 ? 1 / 3 : -1 / 3
             for j_surface in Trixi.eachnode(solver), i_surface in Trixi.eachnode(solver)
                 i, j, k = Trixi.element_node_indices_3d(node_indices, i_surface,
-                                                        j_surface, n_nodes)
+                                                        j_surface, n_nodes, mesh)
                 x = Trixi.get_node_coords(node_coordinates, equations, solver,
                                           i, j, k, element)
                 normal_direction = Trixi.get_normal_direction(direction,

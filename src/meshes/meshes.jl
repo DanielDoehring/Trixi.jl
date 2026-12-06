@@ -8,6 +8,8 @@
 @inline Base.ndims(::AbstractMesh{NDIMS}) where {NDIMS} = NDIMS
 @inline Base.ndims(::Type{<:AbstractMesh{NDIMS}}) where {NDIMS} = NDIMS
 
+@inline n_faces(mesh::AbstractMesh{NDIMS}) where {NDIMS} = 2 * NDIMS
+
 # Meshes are serial by default; MPI-parallel mesh types must specialize this to `True()`
 @inline mpi_parallel(mesh::AbstractMesh) = False()
 

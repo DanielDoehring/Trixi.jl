@@ -93,6 +93,7 @@ struct WallModel{Law}
     input_element::Int
     # Buffer for the map from element faces to conforming interfaces. It is updated in
     # each call of `calc_boundary_flux!` to support changes of the mesh.
+    # TODO: Re-init actually required? If so, only after AMR I guess
     face_to_interface::Vector{Int}
 end
 

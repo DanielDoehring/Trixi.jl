@@ -1124,6 +1124,12 @@ end
     end
 end
 
+# Linear index of the face `direction` (see `indices2direction`) of `element` in
+# `face_to_interface`
+@inline function face_index(direction, element, mesh::P4estMesh)
+    return direction + n_faces(mesh) * (element - 1)
+end
+
 # Build a reduced cache which can be passed to GPU kernels
 @inline function kernel_filter_cache(cache)
     elements = (; contravariant_vectors = cache.elements.contravariant_vectors)

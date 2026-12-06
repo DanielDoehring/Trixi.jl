@@ -579,4 +579,25 @@ function init_aux_mortar_node_vars!(aux_vars, mesh::P4estMesh{3}, equations,
 
     return nothing
 end
+
+# Map the faces of the elements of a `P4estMesh{3}` to the conforming interfaces, i.e.,
+# `face_to_interface[face_index(direction, element, mesh)]` is `interface` if `element` is
+# the primary element (side 1) of `interface` and `-interface` if it is the secondary
+# element. Faces at boundaries, mortars, and MPI interfaces are mapped to zero.
+function reinit_face_to_interface!(face_to_interface, mesh::P4estMesh{3}, dg::DG, cache)
+    (; interfaces) = cache
+    resize!(face_to_interface, n_faces(mesh) * nelements(dg, cache))
+    fill!(face_to_interface, 0)
+
+    @threaded for interface in eachinterface(dg, cache)
+        for side in 1:2
+            element = interfaces.neighbor_ids[side, interface]
+            direction = indices2direction(interfaces.node_indices[side, interface])
+            face = face_index(direction, element, mesh)
+            face_to_interface[face] = side == 1 ? interface : -interface
+        end
+    end
+
+    return nothing
+end
 end # @muladd

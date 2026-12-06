@@ -75,87 +75,6 @@ end
                    factor * v3_parallel, normal_heat_flux)
 end
 
-# Direction of the face of an element opposite to the face `direction`
-@inline opposite_direction(direction) = direction + (isodd(direction) ? 1 : -1)
-
-# Number of faces of each element, i.e., 6 for the hexahedral elements of a
-# `P4estMesh{3}` independent of the polynomial degree and the mapping of the elements
-@inline n_faces(mesh::P4estMesh) = 2 * ndims(mesh)
-
-# Linear index of the face `direction` (see `indices2direction`) of `element` in
-# `face_to_interface`
-@inline function face_index(direction, element, mesh::P4estMesh)
-    return direction + n_faces(mesh) * (element - 1)
-end
-
-# Map the faces of the elements of a `P4estMesh{3}` to the conforming interfaces, i.e.,
-# `face_to_interface[face_index(direction, element, mesh)]` is `interface` if `element` is
-# the primary element (side 1) of `interface` and `-interface` if it is the secondary
-# element. Faces at boundaries, mortars, and MPI interfaces are mapped to zero.
-function update_face_to_interface!(face_to_interface, mesh::P4estMesh{3}, dg::DG, cache)
-    (; interfaces) = cache
-    resize!(face_to_interface, n_faces(mesh) * nelements(dg, cache))
-    fill!(face_to_interface, 0)
-
-    @threaded for interface in eachinterface(dg, cache)
-        for side in 1:2
-            element = interfaces.neighbor_ids[side, interface]
-            direction = indices2direction(interfaces.node_indices[side, interface])
-            face = face_index(direction, element, mesh)
-            face_to_interface[face] = side == 1 ? interface : -interface
-        end
-    end
-
-    return face_to_interface
-end
-
-# Index of the node of an element in one coordinate direction for the surface node `(i, j)`
-# of a face with the node index `index` in this direction. This is the result of the
-# "delayed indexing" with `index_to_start_step_3d` in the loops over surface nodes.
-@inline function element_node_index_3d(index::NodeIndex.T, i, j, n_nodes)
-    if index === NodeIndex.Begin
-        return 1
-    elseif index === NodeIndex.End
-        return n_nodes
-    elseif index === NodeIndex.IForward
-        return i
-    elseif index === NodeIndex.IBackward
-        return n_nodes + 1 - i
-    elseif index === NodeIndex.JForward
-        return j
-    else # if index === NodeIndex.JBackward
-        return n_nodes + 1 - j
-    end
-end
-
-@inline function element_node_indices_3d(node_indices::NTuple{3, NodeIndex.T}, i, j,
-                                         n_nodes)
-    return (element_node_index_3d(node_indices[1], i, j, n_nodes),
-            element_node_index_3d(node_indices[2], i, j, n_nodes),
-            element_node_index_3d(node_indices[3], i, j, n_nodes))
-end
-
-# Surface node `(i, j)` of a face with the `node_indices` of an element for the node
-# `element_indices` of this element at this face, i.e., the inverse of
-# `element_node_indices_3d`
-@inline function surface_node_indices_3d(node_indices::NTuple{3, NodeIndex.T},
-                                         element_indices, n_nodes)
-    i = j = 1
-    for d in 1:3
-        index = node_indices[d]
-        if index === NodeIndex.IForward
-            i = element_indices[d]
-        elseif index === NodeIndex.IBackward
-            i = n_nodes + 1 - element_indices[d]
-        elseif index === NodeIndex.JForward
-            j = element_indices[d]
-        elseif index === NodeIndex.JBackward
-            j = n_nodes + 1 - element_indices[d]
-        end
-    end
-    return i, j
-end
-
 # The input points of `WallModel` are the nodes of the face of the wall element opposite to
 # the wall. The following functions return the element containing the input points as well
 # as the `node_indices` of this face in the wall element (`node_indices_own`) and in the
@@ -164,7 +83,8 @@ end
 # `input_element = 1`: The input points are nodes of the wall element itself. The face
 # opposite to the wall has the `node_indices` of the wall face with `Begin` and `End`
 # swapped.
-@inline function input_first_element_3d(element, node_indices::NTuple{3, NodeIndex.T})
+@inline function input_first_element_3d(element, node_indices::NTuple{3, NodeIndex.T},
+                                        mesh::P4estMesh{3})
     node_indices_opposite = map(node_indices) do index
         if index === NodeIndex.Begin
             return NodeIndex.End
@@ -206,7 +126,7 @@ function calc_boundary_flux!(cache, u_transformed, t,
     n_nodes = nnodes(dg)
 
     if input_element == 2
-        update_face_to_interface!(face_to_interface, mesh, dg, cache)
+        reinit_face_to_interface!(face_to_interface, mesh, dg, cache)
 
         # Check before the threaded loop that each wall element has a conforming neighbor
         # across its face opposite to the wall to throw an error with a helpful message
@@ -246,7 +166,8 @@ function calc_boundary_flux!(cache, u_transformed, t,
                                                                                           mesh)
         else
             element_input, node_indices_own, node_indices_input = input_first_element_3d(element,
-                                                                                         node_indices)
+                                                                                         node_indices,
+                                                                                         mesh)
         end
 
         for j in eachnode(dg), i in eachnode(dg)
@@ -257,7 +178,7 @@ function calc_boundary_flux!(cache, u_transformed, t,
 
             # Node of the wall element at the wall
             i_node, j_node, k_node = element_node_indices_3d(node_indices, i, j,
-                                                             n_nodes)
+                                                             n_nodes, mesh)
 
             # The input point is the node of the wall element at its face opposite to
             # the wall with the same tangential indices as the wall node
@@ -268,10 +189,10 @@ function calc_boundary_flux!(cache, u_transformed, t,
             # The same point as node of the input element
             i_surface, j_surface = surface_node_indices_3d(node_indices_own,
                                                            indices_input,
-                                                           n_nodes)
+                                                           n_nodes, mesh)
             indices_element_input = element_node_indices_3d(node_indices_input,
                                                             i_surface, j_surface,
-                                                            n_nodes)
+                                                            n_nodes, mesh)
             u_input = get_node_vars(u_transformed, equations_parabolic, dg,
                                     indices_element_input..., element_input)
 

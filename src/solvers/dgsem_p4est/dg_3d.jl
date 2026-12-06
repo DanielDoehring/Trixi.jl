@@ -77,6 +77,56 @@ end
     end
 end
 
+# Index of the node of an element in one coordinate direction for the surface node `(i, j)`
+# of a face with the node index `index` in this direction. This is the result of the
+# "delayed indexing" with `index_to_start_step_3d` in the loops over surface nodes.
+@inline function element_node_index_3d(index::NodeIndex.T, i, j, n_nodes,
+                                       mesh::P4estMesh{3})
+    if index === NodeIndex.Begin
+        return 1
+    elseif index === NodeIndex.End
+        return n_nodes
+    elseif index === NodeIndex.IForward
+        return i
+    elseif index === NodeIndex.IBackward
+        return n_nodes + 1 - i
+    elseif index === NodeIndex.JForward
+        return j
+    else # if index === NodeIndex.JBackward
+        return n_nodes + 1 - j
+    end
+end
+
+@inline function element_node_indices_3d(node_indices::NTuple{3, NodeIndex.T}, i, j,
+                                         n_nodes,
+                                         mesh::P4estMesh{3})
+    return (element_node_index_3d(node_indices[1], i, j, n_nodes, mesh),
+            element_node_index_3d(node_indices[2], i, j, n_nodes, mesh),
+            element_node_index_3d(node_indices[3], i, j, n_nodes, mesh))
+end
+
+# Surface node `(i, j)` of a face with the `node_indices` of an element for the node
+# `element_indices` of this element at this face, i.e., the inverse of
+# `element_node_indices_3d`
+@inline function surface_node_indices_3d(node_indices::NTuple{3, NodeIndex.T},
+                                         element_indices, n_nodes,
+                                         mesh::P4estMesh{3})
+    i = j = 1
+    for d in 1:3
+        index = node_indices[d]
+        if index === NodeIndex.IForward
+            i = element_indices[d]
+        elseif index === NodeIndex.IBackward
+            i = n_nodes + 1 - element_indices[d]
+        elseif index === NodeIndex.JForward
+            j = element_indices[d]
+        elseif index === NodeIndex.JBackward
+            j = n_nodes + 1 - element_indices[d]
+        end
+    end
+    return i, j
+end
+
 # Extract the two varying indices from a tuple of node indices. For example,
 # `surface_indices((NodeIndex.IForward, NodeIndex.End, NodeIndex.JForward))`
 # returns `(NodeIndex.IForward, NodeIndex.JForward)`.

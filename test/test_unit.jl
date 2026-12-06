@@ -1647,6 +1647,8 @@ end
     # Node indices of the faces of elements of the `P4estMesh{3}`
     @test opposite_direction.(1:6) == [2, 1, 4, 3, 6, 5]
     n_nodes = 4
+    mesh = P4estMesh((1, 1, 1), polydeg = n_nodes - 1, coordinates_min = (0.0, 0.0, 0.0),
+                     coordinates_max = (1.0, 1.0, 1.0))
     index_range = 1:n_nodes
     surface_index_pairs = ((NodeIndex.IForward, NodeIndex.JForward),
                            (NodeIndex.IForward, NodeIndex.JBackward),
@@ -1671,10 +1673,11 @@ end
         indices = [start for (start, _, _) in starts_steps]
         for j in index_range
             for i in index_range
-                @test element_node_indices_3d(node_indices, i, j, n_nodes) ==
+                @test element_node_indices_3d(node_indices, i, j, n_nodes, mesh) ==
                       Tuple(indices)
                 # ... and `surface_node_indices_3d` is its inverse
-                @test surface_node_indices_3d(node_indices, Tuple(indices), n_nodes) ==
+                @test surface_node_indices_3d(node_indices, Tuple(indices), n_nodes,
+                                              mesh) ==
                       (i, j)
                 indices .+= [step_i for (_, step_i, _) in starts_steps]
             end
@@ -1684,15 +1687,16 @@ end
         # For `input_element = 1`, the input points are the nodes of the wall element
         # opposite to the wall nodes
         element_input, node_indices_own, node_indices_input = input_first_element_3d(7,
-                                                                                     node_indices)
+                                                                                     node_indices,
+                                                                                     mesh)
         @test element_input == 7
         @test node_indices_own == node_indices_input
         @test all(Iterators.product(index_range, index_range)) do (i, j)
-            indices_wall = element_node_indices_3d(node_indices, i, j, n_nodes)
+            indices_wall = element_node_indices_3d(node_indices, i, j, n_nodes, mesh)
             indices_expected = Base.setindex(indices_wall,
                                              n_nodes + 1 - indices_wall[normal_dimension],
                                              normal_dimension)
-            return element_node_indices_3d(node_indices_input, i, j, n_nodes) ==
+            return element_node_indices_3d(node_indices_input, i, j, n_nodes, mesh) ==
                    indices_expected
         end
     end
