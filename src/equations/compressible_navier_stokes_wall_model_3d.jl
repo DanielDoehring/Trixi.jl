@@ -82,7 +82,13 @@ end
 
 # `input_element = 1`: The input points are nodes of the wall element itself. The face
 # opposite to the wall has the `node_indices` of the wall face with `Begin` and `End`
-# swapped.
+# swapped. Since the element containing the input points is the wall element itself,
+# `node_indices_own` and `node_indices_input` describe the same face of the same element
+# and are thus identical. They are returned twice for the common interface with
+# `input_second_element_3d`, where they differ in general because the neighbor element can
+# be oriented differently. With identical `node_indices`, the mapping to the surface node
+# with `surface_node_indices_3d` and back with `element_node_indices_3d` in
+# `calc_boundary_flux!` is the identity.
 @inline function input_first_element_3d(element, node_indices::NTuple{3, NodeIndex.T},
                                         mesh::P4estMesh{3})
     node_indices_opposite = map(node_indices) do index
