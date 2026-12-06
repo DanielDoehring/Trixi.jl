@@ -114,7 +114,6 @@ end
 # `calc_boundary_flux!`, see `compressible_navier_stokes_wall_model_3d.jl`.
 function (boundary_condition::BoundaryConditionNavierStokesWall{<:WallModel})(flux_inner,
                                                                               u_inner,
-                                                                              gradients_inner,
                                                                               normal::AbstractVector,
                                                                               x, t,
                                                                               operator_type::Divergence,

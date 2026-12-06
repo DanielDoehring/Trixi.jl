@@ -1496,13 +1496,11 @@ end
         equations_parabolic = LaplaceDiffusion2D(0.1, equations)
         flux_inner = SVector(1.0, 2.0, 3.0, 4.0)
         for operator_type in (Trixi.Gradient(), Trixi.Divergence())
-            @test boundary_condition_do_nothing(flux_inner, u, nothing,
-                                                outward_direction, x, t,
+            @test boundary_condition_do_nothing(flux_inner, u, outward_direction, x, t,
                                                 operator_type, equations_parabolic) ==
                   flux_inner
-            @test boundary_condition_do_nothing(flux_inner, nothing, nothing,
-                                                orientation, direction, x, t,
-                                                operator_type,
+            @test boundary_condition_do_nothing(flux_inner, nothing, orientation,
+                                                direction, x, t, operator_type,
                                                 equations_parabolic) == flux_inner
         end
 
@@ -1541,6 +1539,146 @@ end
                                                                   direction, x, t,
                                                                   surface_fluxes,
                                                                   equations)))
+    end
+end
+
+@testitem "Unit: wall model for CompressibleNavierStokesDiffusion3D" setup=[
+    Setup,
+    UnitTests
+] tags=[:misc_part1] begin
+    using Trixi: velocity_plus, velocity_plus_derivative, friction_velocity,
+                 boundary_flux_wall_model, opposite_direction, index_to_start_step_3d,
+                 element_node_indices_3d, surface_node_indices_3d
+
+    law = LawOfTheWallReichardt()
+    @test law.kappa == 0.38
+    @test law.C == 4.1
+    @test LawOfTheWallReichardt(kappa = 0.41f0, C = 5) isa LawOfTheWallReichardt{Float32}
+
+    # Viscous sublayer `u⁺ = y⁺` and logarithmic layer `u⁺ = log(y⁺) / kappa + C`
+    @test velocity_plus(0.0, law) == 0
+    @test isapprox(velocity_plus(1.0e-3, law), 1.0e-3, rtol = 1.0e-4)
+    @test isapprox(velocity_plus(1.0e6, law), log(1.0e6) / law.kappa + law.C,
+                   rtol = 1.0e-6)
+    @test velocity_plus_derivative(0.0, law) == 1
+    for y_plus in (0.5, 5.0, 30.0, 1.0e3)
+        h = 1.0e-5 * y_plus
+        derivative_fd = (velocity_plus(y_plus + h, law) -
+                         velocity_plus(y_plus - h, law)) / (2 * h)
+        @test isapprox(velocity_plus_derivative(y_plus, law), derivative_fd,
+                       rtol = 1.0e-8)
+    end
+
+    # `friction_velocity` inverts the law of the wall from the viscous sublayer
+    # (y⁺ = 0.05) to the logarithmic layer (y⁺ = 6.0e4)
+    for u_tau in (0.05, 1.0, 3.0), wall_distance in (1.0e-3, 0.2), nu in (1.0e-5, 1.0e-3)
+        velocity_parallel = u_tau * velocity_plus(u_tau * wall_distance / nu, law)
+        @test isapprox(friction_velocity(velocity_parallel, wall_distance, nu, law),
+                       u_tau, rtol = 1.0e-12)
+    end
+    @test friction_velocity(0.0, 0.2, 1.0e-3, law) == 0
+    law_float32 = LawOfTheWallReichardt(kappa = 0.38f0, C = 4.1f0)
+    velocity_parallel = 0.5f0 * velocity_plus(100.0f0, law_float32)
+    u_tau = friction_velocity(velocity_parallel, 0.2f0, 1.0f-3, law_float32)
+    @test u_tau isa Float32
+    @test isapprox(u_tau, 0.5f0, rtol = 1.0f-5)
+
+    @test WallModel().input_element == 2
+    @test WallModel(law_float32; input_element = 1).law === law_float32
+    @test_throws ArgumentError WallModel(input_element = 3)
+    @test occursin("input_element = 1", repr(WallModel(input_element = 1)))
+
+    equations = CompressibleEulerEquations3D(1.4)
+    normal_heat_flux = 0.3
+    heat_bc = Adiabatic((x, t, equations) -> normal_heat_flux)
+    boundary_condition = BoundaryConditionNavierStokesWall(WallModel(), heat_bc)
+    boundary_condition_slip = BoundaryConditionNavierStokesWall(Slip(), heat_bc)
+    # The unit normal is (0, 0.6, 0.8) and `norm(normal_direction) == 5`
+    normal_direction = SVector(0.0, 3.0, 4.0)
+    x = SVector(0.1, 0.2, 0.3)
+    t = 0.0
+    flux_inner = SVector(0.0, 0.1, 0.2, 0.3, 0.4)
+    rho = 1.2
+    mu = 1.0e-3
+    wall_distance = 0.1
+    for gradient_variables in (GradientVariablesPrimitive(), GradientVariablesEntropy())
+        equations_parabolic = CompressibleNavierStokesDiffusion3D(equations, mu = mu,
+                                                                  Prandtl = 0.72,
+                                                                  gradient_variables = gradient_variables)
+        transformation = Trixi.gradient_variable_transformation(equations_parabolic)
+
+        # The velocity (1, 2, 1) has the component (1, 0.8, -0.6) parallel to the wall
+        # with the magnitude sqrt(2)
+        w = transformation(prim2cons(SVector(rho, 1.0, 2.0, 1.0, 3.0), equations),
+                           equations_parabolic)
+
+        # In the `Gradient` stage, the wall model is a slip wall. The `Divergence` stage
+        # needs the solution away from the wall and is only available in a specialized
+        # `calc_boundary_flux!`.
+        @test boundary_condition(flux_inner, w, normal_direction, x, t,
+                                 Trixi.Gradient(), equations_parabolic) ≈
+              boundary_condition_slip(flux_inner, w, normal_direction, x, t,
+                                      Trixi.Gradient(), equations_parabolic)
+        @test_throws ArgumentError boundary_condition(flux_inner, w,
+                                                      normal_direction, x, t,
+                                                      Trixi.Divergence(),
+                                                      equations_parabolic)
+
+        # The wall shear stress acts against the velocity parallel to the wall
+        tau_wall = rho * friction_velocity(sqrt(2), wall_distance, mu / rho, law)^2
+        @test boundary_flux_wall_model(flux_inner, w, wall_distance, normal_direction,
+                                       x, t, boundary_condition, equations_parabolic) ≈
+              SVector(flux_inner[1], -5 * tau_wall / sqrt(2),
+                      -5 * 0.8 * tau_wall / sqrt(2), 5 * 0.6 * tau_wall / sqrt(2),
+                      5 * normal_heat_flux)
+
+        # No wall shear stress without velocity parallel to the wall
+        w = transformation(prim2cons(SVector(rho, 0.0, 0.6, 0.8, 3.0), equations),
+                           equations_parabolic)
+        @test isapprox(boundary_flux_wall_model(flux_inner, w, wall_distance,
+                                                normal_direction, x, t,
+                                                boundary_condition,
+                                                equations_parabolic),
+                       SVector(flux_inner[1], 0, 0, 0, 5 * normal_heat_flux),
+                       atol = 1.0e-14)
+    end
+
+    # Node indices of the faces of elements of the `P4estMesh{3}`
+    @test opposite_direction.(1:6) == [2, 1, 4, 3, 6, 5]
+    n_nodes = 4
+    index_range = 1:n_nodes
+    surface_index_pairs = ((NodeIndex.IForward, NodeIndex.JForward),
+                           (NodeIndex.IForward, NodeIndex.JBackward),
+                           (NodeIndex.IBackward, NodeIndex.JForward),
+                           (NodeIndex.IBackward, NodeIndex.JBackward),
+                           (NodeIndex.JForward, NodeIndex.IForward),
+                           (NodeIndex.JForward, NodeIndex.IBackward),
+                           (NodeIndex.JBackward, NodeIndex.IForward),
+                           (NodeIndex.JBackward, NodeIndex.IBackward))
+    for normal_dimension in 1:3, face_index in (NodeIndex.Begin, NodeIndex.End),
+        (index_1, index_2) in surface_index_pairs
+
+        surface_dimensions = filter(!=(normal_dimension), (1, 2, 3))
+        node_indices = ntuple(3) do d
+            d == normal_dimension && return face_index
+            return d == surface_dimensions[1] ? index_1 : index_2
+        end
+
+        # `element_node_indices_3d` agrees with the "delayed indexing" via
+        # `index_to_start_step_3d` used in the loops over surface nodes ...
+        starts_steps = index_to_start_step_3d.(node_indices, Ref(index_range))
+        indices = [start for (start, _, _) in starts_steps]
+        for j in index_range
+            for i in index_range
+                @test element_node_indices_3d(node_indices, i, j, n_nodes) ==
+                      Tuple(indices)
+                # ... and `surface_node_indices_3d` is its inverse
+                @test surface_node_indices_3d(node_indices, Tuple(indices), n_nodes) ==
+                      (i, j)
+                indices .+= [step_i for (_, step_i, _) in starts_steps]
+            end
+            indices .+= [step_j for (_, _, step_j) in starts_steps]
+        end
     end
 end
 
@@ -7112,17 +7250,17 @@ end
 
         boundary_value(x, t, equations) = SVector(x[1] + t)
         boundary_condition = BoundaryConditionDirichlet(boundary_value)
-        @test boundary_condition(flux_inner, u, nothing, aux, normal_direction, x, t,
+        @test boundary_condition(flux_inner, u, aux, normal_direction, x, t,
                                  Trixi.Gradient(), equations_parabolic) ≈ SVector(0.6)
-        @test boundary_condition(flux_inner, u, nothing, aux, normal_direction, x, t,
+        @test boundary_condition(flux_inner, u, aux, normal_direction, x, t,
                                  Trixi.Divergence(), equations_parabolic) == flux_inner
 
         # The prescribed normal flux is scaled by `norm(normal_direction)`
         boundary_normal_flux(x, t, equations) = SVector(x[2] - t)
         boundary_condition = BoundaryConditionNeumann(boundary_normal_flux)
-        @test boundary_condition(flux_inner, u, nothing, aux, normal_direction, x, t,
+        @test boundary_condition(flux_inner, u, aux, normal_direction, x, t,
                                  Trixi.Gradient(), equations_parabolic) == flux_inner
-        @test boundary_condition(flux_inner, u, nothing, aux, normal_direction, x, t,
+        @test boundary_condition(flux_inner, u, aux, normal_direction, x, t,
                                  Trixi.Divergence(), equations_parabolic) ≈ SVector(-0.6)
     end
 end
@@ -7244,17 +7382,17 @@ end
     # gradients or fluxes
     equations_parabolic = LaplaceDiffusion3D(0.1, equations)
     flux_inner = SVector(5.0)
-    @test boundary_condition_do_nothing(flux_inner, u, nothing, outward_direction, x, t,
+    @test boundary_condition_do_nothing(flux_inner, u, outward_direction, x, t,
                                         Trixi.Gradient(), equations_parabolic) ==
           flux_inner
-    @test boundary_condition_do_nothing(flux_inner, nothing, nothing, outward_direction,
-                                        x, t, Trixi.Divergence(), equations_parabolic) ==
+    @test boundary_condition_do_nothing(flux_inner, nothing, outward_direction, x, t,
+                                        Trixi.Divergence(), equations_parabolic) ==
           flux_inner
-    @test boundary_condition_do_nothing(flux_inner, u, nothing, aux, outward_direction,
-                                        x, t, Trixi.Gradient(), equations_parabolic) ==
+    @test boundary_condition_do_nothing(flux_inner, u, aux, outward_direction, x, t,
+                                        Trixi.Gradient(), equations_parabolic) ==
           flux_inner
-    @test boundary_condition_do_nothing(flux_inner, u, nothing, aux, outward_direction,
-                                        x, t, Trixi.Divergence(), equations_parabolic) ==
+    @test boundary_condition_do_nothing(flux_inner, u, aux, outward_direction, x, t,
+                                        Trixi.Divergence(), equations_parabolic) ==
           flux_inner
 
     # A constant state is preserved for a constant velocity
@@ -8286,146 +8424,6 @@ end
     loopinfos = filter(x -> Meta.isexpr(x, :loopinfo), code)
     @test length(loopinfos) == 2
     @test all(x -> Symbol("julia.simdloop") in x.args, loopinfos)
-end
-
-@testitem "Unit: wall model for CompressibleNavierStokesDiffusion3D" setup=[
-    Setup,
-    UnitTests
-] tags=[:misc_part1] begin
-    using Trixi: velocity_plus, velocity_plus_derivative, friction_velocity,
-                 boundary_flux_wall_model, opposite_direction, index_to_start_step_3d,
-                 element_node_indices_3d, surface_node_indices_3d
-
-    law = LawOfTheWallReichardt()
-    @test law.kappa == 0.38
-    @test law.C == 4.1
-    @test LawOfTheWallReichardt(kappa = 0.41f0, C = 5) isa LawOfTheWallReichardt{Float32}
-
-    # Viscous sublayer `u⁺ = y⁺` and logarithmic layer `u⁺ = log(y⁺) / kappa + C`
-    @test velocity_plus(0.0, law) == 0
-    @test isapprox(velocity_plus(1.0e-3, law), 1.0e-3, rtol = 1.0e-4)
-    @test isapprox(velocity_plus(1.0e6, law), log(1.0e6) / law.kappa + law.C,
-                   rtol = 1.0e-6)
-    @test velocity_plus_derivative(0.0, law) == 1
-    for y_plus in (0.5, 5.0, 30.0, 1.0e3)
-        h = 1.0e-5 * y_plus
-        derivative_fd = (velocity_plus(y_plus + h, law) -
-                         velocity_plus(y_plus - h, law)) / (2 * h)
-        @test isapprox(velocity_plus_derivative(y_plus, law), derivative_fd,
-                       rtol = 1.0e-8)
-    end
-
-    # `friction_velocity` inverts the law of the wall from the viscous sublayer
-    # (y⁺ = 0.05) to the logarithmic layer (y⁺ = 6.0e4)
-    for u_tau in (0.05, 1.0, 3.0), wall_distance in (1.0e-3, 0.2), nu in (1.0e-5, 1.0e-3)
-        velocity_parallel = u_tau * velocity_plus(u_tau * wall_distance / nu, law)
-        @test isapprox(friction_velocity(velocity_parallel, wall_distance, nu, law),
-                       u_tau, rtol = 1.0e-12)
-    end
-    @test friction_velocity(0.0, 0.2, 1.0e-3, law) == 0
-    law_float32 = LawOfTheWallReichardt(kappa = 0.38f0, C = 4.1f0)
-    velocity_parallel = 0.5f0 * velocity_plus(100.0f0, law_float32)
-    u_tau = friction_velocity(velocity_parallel, 0.2f0, 1.0f-3, law_float32)
-    @test u_tau isa Float32
-    @test isapprox(u_tau, 0.5f0, rtol = 1.0f-5)
-
-    @test WallModel().input_element == 2
-    @test WallModel(law_float32; input_element = 1).law === law_float32
-    @test_throws ArgumentError WallModel(input_element = 3)
-    @test occursin("input_element = 1", repr(WallModel(input_element = 1)))
-
-    equations = CompressibleEulerEquations3D(1.4)
-    normal_heat_flux = 0.3
-    heat_bc = Adiabatic((x, t, equations) -> normal_heat_flux)
-    boundary_condition = BoundaryConditionNavierStokesWall(WallModel(), heat_bc)
-    boundary_condition_slip = BoundaryConditionNavierStokesWall(Slip(), heat_bc)
-    # The unit normal is (0, 0.6, 0.8) and `norm(normal_direction) == 5`
-    normal_direction = SVector(0.0, 3.0, 4.0)
-    x = SVector(0.1, 0.2, 0.3)
-    t = 0.0
-    flux_inner = SVector(0.0, 0.1, 0.2, 0.3, 0.4)
-    rho = 1.2
-    mu = 1.0e-3
-    wall_distance = 0.1
-    for gradient_variables in (GradientVariablesPrimitive(), GradientVariablesEntropy())
-        equations_parabolic = CompressibleNavierStokesDiffusion3D(equations, mu = mu,
-                                                                  Prandtl = 0.72,
-                                                                  gradient_variables = gradient_variables)
-        transformation = Trixi.gradient_variable_transformation(equations_parabolic)
-
-        # The velocity (1, 2, 1) has the component (1, 0.8, -0.6) parallel to the wall
-        # with the magnitude sqrt(2)
-        w = transformation(prim2cons(SVector(rho, 1.0, 2.0, 1.0, 3.0), equations),
-                           equations_parabolic)
-
-        # In the `Gradient` stage, the wall model is a slip wall. The `Divergence` stage
-        # needs the solution away from the wall and is only available in a specialized
-        # `calc_boundary_flux!`.
-        @test boundary_condition(flux_inner, w, nothing, normal_direction, x, t,
-                                 Trixi.Gradient(), equations_parabolic) ≈
-              boundary_condition_slip(flux_inner, w, nothing, normal_direction, x, t,
-                                      Trixi.Gradient(), equations_parabolic)
-        @test_throws ArgumentError boundary_condition(flux_inner, w, nothing,
-                                                      normal_direction, x, t,
-                                                      Trixi.Divergence(),
-                                                      equations_parabolic)
-
-        # The wall shear stress acts against the velocity parallel to the wall
-        tau_wall = rho * friction_velocity(sqrt(2), wall_distance, mu / rho, law)^2
-        @test boundary_flux_wall_model(flux_inner, w, wall_distance, normal_direction,
-                                       x, t, boundary_condition, equations_parabolic) ≈
-              SVector(flux_inner[1], -5 * tau_wall / sqrt(2),
-                      -5 * 0.8 * tau_wall / sqrt(2), 5 * 0.6 * tau_wall / sqrt(2),
-                      5 * normal_heat_flux)
-
-        # No wall shear stress without velocity parallel to the wall
-        w = transformation(prim2cons(SVector(rho, 0.0, 0.6, 0.8, 3.0), equations),
-                           equations_parabolic)
-        @test isapprox(boundary_flux_wall_model(flux_inner, w, wall_distance,
-                                                normal_direction, x, t,
-                                                boundary_condition,
-                                                equations_parabolic),
-                       SVector(flux_inner[1], 0, 0, 0, 5 * normal_heat_flux),
-                       atol = 1.0e-14)
-    end
-
-    # Node indices of the faces of elements of the `P4estMesh{3}`
-    @test opposite_direction.(1:6) == [2, 1, 4, 3, 6, 5]
-    n_nodes = 4
-    index_range = 1:n_nodes
-    surface_index_pairs = ((NodeIndex.IForward, NodeIndex.JForward),
-                           (NodeIndex.IForward, NodeIndex.JBackward),
-                           (NodeIndex.IBackward, NodeIndex.JForward),
-                           (NodeIndex.IBackward, NodeIndex.JBackward),
-                           (NodeIndex.JForward, NodeIndex.IForward),
-                           (NodeIndex.JForward, NodeIndex.IBackward),
-                           (NodeIndex.JBackward, NodeIndex.IForward),
-                           (NodeIndex.JBackward, NodeIndex.IBackward))
-    for normal_dimension in 1:3, face_index in (NodeIndex.Begin, NodeIndex.End),
-        (index_1, index_2) in surface_index_pairs
-
-        surface_dimensions = filter(!=(normal_dimension), (1, 2, 3))
-        node_indices = ntuple(3) do d
-            d == normal_dimension && return face_index
-            return d == surface_dimensions[1] ? index_1 : index_2
-        end
-
-        # `element_node_indices_3d` agrees with the "delayed indexing" via
-        # `index_to_start_step_3d` used in the loops over surface nodes ...
-        starts_steps = index_to_start_step_3d.(node_indices, Ref(index_range))
-        indices = [start for (start, _, _) in starts_steps]
-        for j in index_range
-            for i in index_range
-                @test element_node_indices_3d(node_indices, i, j, n_nodes) ==
-                      Tuple(indices)
-                # ... and `surface_node_indices_3d` is its inverse
-                @test surface_node_indices_3d(node_indices, Tuple(indices), n_nodes) ==
-                      (i, j)
-                indices .+= [step_i for (_, step_i, _) in starts_steps]
-            end
-            indices .+= [step_j for (_, _, step_j) in starts_steps]
-        end
-    end
 end
 
 @testitem "Unit: ode_norm and ode_unstable_check" setup=[Setup, UnitTests] tags=[

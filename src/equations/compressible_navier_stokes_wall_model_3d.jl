@@ -9,7 +9,6 @@
 @inline function (boundary_condition::BoundaryConditionNavierStokesWall{<:WallModel,
                                                                         <:Adiabatic})(flux_inner,
                                                                                       u_inner,
-                                                                                      gradients_inner,
                                                                                       normal::AbstractVector,
                                                                                       x,
                                                                                       t,
@@ -17,7 +16,7 @@
                                                                                       equations::CompressibleNavierStokesDiffusion3D)
     boundary_condition_slip = BoundaryConditionNavierStokesWall(Slip(),
                                                                 boundary_condition.boundary_condition_heat_flux)
-    return boundary_condition_slip(flux_inner, u_inner, gradients_inner, normal, x, t,
+    return boundary_condition_slip(flux_inner, u_inner, normal, x, t,
                                    operator_type, equations)
 end
 
@@ -149,14 +148,13 @@ end
 
 # Specialized `Divergence` stage of the wall model, which needs the solution away from the
 # wall, see `WallModel`. The general method is in `solvers/dgsem_p4est/dg_3d_parabolic.jl`.
-function calc_boundary_flux!(cache, cache_parabolic, t,
+function calc_boundary_flux!(cache, u_transformed, t,
                              boundary_condition_parabolic::BoundaryConditionNavierStokesWall{<:WallModel},
                              boundary_condition_indices,
                              operator_type::Divergence, mesh::P4estMesh{3},
                              equations_parabolic::CompressibleNavierStokesDiffusion3D,
                              surface_integral, dg::DG)
     (; boundaries, interfaces) = cache
-    (; u_transformed) = cache_parabolic.parabolic_container
     (; node_coordinates, surface_flux_values, contravariant_vectors) = cache.elements
     (; face_to_interface, input_element) = boundary_condition_parabolic.boundary_condition_velocity
     n_nodes = nnodes(dg)

@@ -23,6 +23,14 @@ using Trixi
 
 reynolds_number_tau_wall_model() = 5200.0
 
+# Same equations as in `elixir_navierstokes_channel_flow.jl`, but with the viscosity
+# for `reynolds_number_tau_wall_model()`
+equations = CompressibleEulerEquations3D(1.4)
+equations_parabolic = CompressibleNavierStokesDiffusion3D(equations,
+                                                          mu = 1 /
+                                                               reynolds_number_tau_wall_model(),
+                                                          Prandtl = 0.72)
+
 # Constants of the law of the wall of Reichardt used by Frère et al. (2017)
 kappa() = 0.38
 constant_log_law() = 4.1
@@ -77,10 +85,7 @@ boundary_condition_wall_model = BoundaryConditionNavierStokesWall(WallModel(law_
 tspan = (0.0, 5.0)
 
 trixi_include(joinpath(@__DIR__, "elixir_navierstokes_channel_flow.jl"),
-              equations_parabolic = CompressibleNavierStokesDiffusion3D(equations,
-                                                                        mu = 1 /
-                                                                             reynolds_number_tau_wall_model(),
-                                                                        Prandtl = prandtl_number()),
+              equations = equations, equations_parabolic = equations_parabolic,
               initial_condition = initial_condition_channel_flow_wall_model,
               polydeg = polydeg, mesh = mesh,
               boundary_conditions_parabolic = (; y_neg = boundary_condition_wall_model,

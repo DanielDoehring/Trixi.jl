@@ -65,9 +65,7 @@ function SemidiscretizationParabolic(mesh, equations::AbstractEquationsParabolic
     check_periodicity_mesh_boundary_conditions(mesh, _boundary_conditions)
 
     cache_parabolic = create_cache_parabolic(mesh, equations, solver,
-                                             nelements(solver, cache),
-                                             nboundaries(solver, cache, mesh),
-                                             uEltype)
+                                             nelements(solver, cache), uEltype)
 
     performance_counter = PerformanceCounter()
 

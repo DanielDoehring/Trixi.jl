@@ -955,28 +955,24 @@ end
             # BC tests
             for direction in directions
                 @test eltype(@inferred boundary_condition_right(flux_inner, u_inner,
-                                                                nothing, # `gradients_inner` placeholder
                                                                 orientation, direction,
                                                                 x,
                                                                 t, operator_gradient,
                                                                 equations_parabolic)) ==
                       RealT
                 @test eltype(@inferred boundary_condition_right(flux_inner, u_inner,
-                                                                nothing, # `gradients_inner` placeholder
                                                                 orientation, direction,
                                                                 x,
                                                                 t, operator_divergence,
                                                                 equations_parabolic)) ==
                       RealT
                 @test eltype(@inferred boundary_condition_left(flux_inner, u_inner,
-                                                               nothing, # `gradients_inner` placeholder
                                                                orientation, direction,
                                                                x,
                                                                t, operator_gradient,
                                                                equations_parabolic)) ==
                       RealT
                 @test eltype(@inferred boundary_condition_left(flux_inner, u_inner,
-                                                               nothing, # `gradients_inner` placeholder
                                                                orientation, direction,
                                                                x,
                                                                t, operator_divergence,
@@ -1093,7 +1089,6 @@ end
 
             # BC tests
             @test eltype(@inferred boundary_condition_right(flux_inner, w_inner,
-                                                            nothing, # `gradients_inner` placeholder
                                                             normal,
                                                             x,
                                                             t,
@@ -1101,7 +1096,6 @@ end
                                                             equations_parabolic)) ==
                   RealT
             @test eltype(@inferred boundary_condition_right(flux_inner, w_inner,
-                                                            nothing, # `gradients_inner` placeholder
                                                             normal,
                                                             x,
                                                             t,
@@ -1109,14 +1103,12 @@ end
                                                             equations_parabolic)) ==
                   RealT
             @test eltype(@inferred boundary_condition_left(flux_inner, w_inner,
-                                                           nothing, # `gradients_inner` placeholder
                                                            normal,
                                                            x,
                                                            t, operator_gradient,
                                                            equations_parabolic)) ==
                   RealT
             @test eltype(@inferred boundary_condition_left(flux_inner, w_inner,
-                                                           nothing, # `gradients_inner` placeholder
                                                            normal,
                                                            x,
                                                            t, operator_divergence,
@@ -1238,7 +1230,6 @@ end
 
             # BC tests
             @test eltype(@inferred boundary_condition_right(flux_inner, w_inner,
-                                                            nothing, # `gradients_inner` placeholder
                                                             normal,
                                                             x,
                                                             t,
@@ -1246,7 +1237,6 @@ end
                                                             equations_parabolic)) ==
                   RealT
             @test eltype(@inferred boundary_condition_right(flux_inner, w_inner,
-                                                            nothing, # `gradients_inner` placeholder
                                                             normal,
                                                             x,
                                                             t,
@@ -1254,14 +1244,12 @@ end
                                                             equations_parabolic)) ==
                   RealT
             @test eltype(@inferred boundary_condition_left(flux_inner, w_inner,
-                                                           nothing, # `gradients_inner` placeholder
                                                            normal,
                                                            x,
                                                            t, operator_gradient,
                                                            equations_parabolic)) ==
                   RealT
             @test eltype(@inferred boundary_condition_left(flux_inner, w_inner,
-                                                           nothing, # `gradients_inner` placeholder
                                                            normal,
                                                            x,
                                                            t, operator_divergence,
@@ -1282,7 +1270,6 @@ end
                                                                                        equations_parabolic)
             normal_wall_model = SVector(RealT(3), RealT(4), RealT(12))
             @test eltype(@inferred boundary_condition_wall_model(flux_inner, w_wall_model,
-                                                                 nothing, # `gradients_inner` placeholder
                                                                  normal_wall_model,
                                                                  x, t, operator_gradient,
                                                                  equations_parabolic)) ==
@@ -2334,22 +2321,22 @@ end
                                                                                           0))
 
         # BC tests
-        @test eltype(@inferred boundary_condition_dirichlet(flux_inner, u_inner, nothing,
-                                                            normal, x, t,
+        @test eltype(@inferred boundary_condition_dirichlet(flux_inner, u_inner, normal,
+                                                            x, t,
                                                             operator_gradient,
                                                             equations_parabolic)) ==
               RealT
-        @test eltype(@inferred boundary_condition_dirichlet(flux_inner, u_inner, nothing,
-                                                            normal, x, t,
+        @test eltype(@inferred boundary_condition_dirichlet(flux_inner, u_inner, normal,
+                                                            x, t,
                                                             operator_divergence,
                                                             equations_parabolic)) ==
               RealT
-        @test eltype(@inferred boundary_condition_neumann(flux_inner, u_inner, nothing,
-                                                          normal, x, t,
+        @test eltype(@inferred boundary_condition_neumann(flux_inner, u_inner, normal,
+                                                          x, t,
                                                           operator_gradient,
                                                           equations_parabolic)) == RealT
-        @test eltype(@inferred boundary_condition_neumann(flux_inner, u_inner, nothing,
-                                                          normal, x, t,
+        @test eltype(@inferred boundary_condition_neumann(flux_inner, u_inner, normal,
+                                                          x, t,
                                                           operator_divergence,
                                                           equations_parabolic)) == RealT
 
@@ -2524,12 +2511,9 @@ end
 
         for boundary_condition in (boundary_condition_dirichlet,
                                    boundary_condition_neumann),
-            operator_type in (Trixi.Gradient(), Trixi.Divergence()),
-            # Solvers pass `nothing` if they do not provide gradients at the boundary
-            gradients_inner in (nothing, gradients)
+            operator_type in (Trixi.Gradient(), Trixi.Divergence())
 
-            @test eltype(@inferred boundary_condition(flux_inner, u_inner,
-                                                      gradients_inner, aux_inner,
+            @test eltype(@inferred boundary_condition(flux_inner, u_inner, aux_inner,
                                                       normal_direction, x, t,
                                                       operator_type,
                                                       equations_parabolic)) == RealT
