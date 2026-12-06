@@ -14,7 +14,7 @@
                                                                                       x,
                                                                                       t,
                                                                                       operator_type::Gradient,
-                                                                                      equations::CompressibleNavierStokesDiffusion2D)
+                                                                                      equations::CompressibleNavierStokesDiffusion3D)
     boundary_condition_slip = BoundaryConditionNavierStokesWall(Slip(),
                                                                 boundary_condition.boundary_condition_heat_flux)
     return boundary_condition_slip(flux_inner, u_inner, gradients_inner, normal, x, t,
@@ -23,16 +23,16 @@ end
 
 # Density and velocity from the transformed variables, see `gradient_variable_transformation`
 @inline function density_velocity_wall_model(u_transformed,
-                                             equations::CompressibleNavierStokesDiffusion2D{GradientVariablesPrimitive})
-    rho, v1, v2, _ = u_transformed
-    return rho, v1, v2
+                                             equations::CompressibleNavierStokesDiffusion3D{GradientVariablesPrimitive})
+    rho, v1, v2, v3, _ = u_transformed
+    return rho, v1, v2, v3
 end
 
 @inline function density_velocity_wall_model(w,
-                                             equations::CompressibleNavierStokesDiffusion2D{GradientVariablesEntropy})
+                                             equations::CompressibleNavierStokesDiffusion3D{GradientVariablesEntropy})
     rho = entropy2cons(w, equations)[1]
-    v1, v2, _ = entropy2velocity_temperature(w, equations)
-    return rho, v1, v2
+    v1, v2, v3, _ = entropy2velocity_temperature(w, equations)
+    return rho, v1, v2, v3
 end
 
 # Normal parabolic flux of the wall model at the wall node `x` with the outward-pointing
@@ -42,18 +42,20 @@ end
                                           normal_direction::AbstractVector, x, t,
                                           boundary_condition::BoundaryConditionNavierStokesWall{<:WallModel,
                                                                                                 <:Adiabatic},
-                                          equations::CompressibleNavierStokesDiffusion2D)
-    rho, v1, v2 = density_velocity_wall_model(u_input, equations)
+                                          equations::CompressibleNavierStokesDiffusion3D)
+    rho, v1, v2, v3 = density_velocity_wall_model(u_input, equations)
 
     norm_ = norm(normal_direction)
     normal_1 = normal_direction[1] / norm_
     normal_2 = normal_direction[2] / norm_
+    normal_3 = normal_direction[3] / norm_
 
     # Velocity parallel to the wall at the input point
-    v_normal = v1 * normal_1 + v2 * normal_2
+    v_normal = v1 * normal_1 + v2 * normal_2 + v3 * normal_3
     v1_parallel = v1 - v_normal * normal_1
     v2_parallel = v2 - v_normal * normal_2
-    v_parallel = sqrt(v1_parallel^2 + v2_parallel^2)
+    v3_parallel = v3 - v_normal * normal_3
+    v_parallel = sqrt(v1_parallel^2 + v2_parallel^2 + v3_parallel^2)
 
     # Wall shear stress from the law of the wall
     (; law) = boundary_condition.boundary_condition_velocity
@@ -71,26 +73,26 @@ end
     normal_heat_flux = boundary_value_normal_flux_function(x, t, equations) * norm_
 
     return SVector(flux_inner[1], factor * v1_parallel, factor * v2_parallel,
-                   normal_heat_flux)
+                   factor * v3_parallel, normal_heat_flux)
 end
 
-# Direction of the face of an element of a `P4estMesh{2}` opposite to the face `direction`
-@inline opposite_direction_2d(direction) = direction + (isodd(direction) ? 1 : -1)
+# Direction of the face of an element opposite to the face `direction`
+@inline opposite_direction(direction) = direction + (isodd(direction) ? 1 : -1)
 
-# Map the faces of the elements of a `P4estMesh{2}` to the conforming interfaces, i.e.,
-# `face_to_interface[direction + 4 * (element - 1)]` is `interface` if `element` is the
+# Map the faces of the elements of a `P4estMesh{3}` to the conforming interfaces, i.e.,
+# `face_to_interface[direction + 6 * (element - 1)]` is `interface` if `element` is the
 # primary element (side 1) of `interface` and `-interface` if it is the secondary element.
 # Faces at boundaries, mortars, and MPI interfaces are mapped to zero.
-function update_face_to_interface!(face_to_interface, mesh::P4estMesh{2}, dg::DG, cache)
+function update_face_to_interface!(face_to_interface, mesh::P4estMesh{3}, dg::DG, cache)
     (; interfaces) = cache
-    resize!(face_to_interface, 4 * nelements(dg, cache))
+    resize!(face_to_interface, 6 * nelements(dg, cache))
     fill!(face_to_interface, 0)
 
     @threaded for interface in eachinterface(dg, cache)
         for side in 1:2
             element = interfaces.neighbor_ids[side, interface]
             direction = indices2direction(interfaces.node_indices[side, interface])
-            face_to_interface[direction + 4 * (element - 1)] = side == 1 ? interface :
+            face_to_interface[direction + 6 * (element - 1)] = side == 1 ? interface :
                                                                -interface
         end
     end
@@ -98,32 +100,65 @@ function update_face_to_interface!(face_to_interface, mesh::P4estMesh{2}, dg::DG
     return face_to_interface
 end
 
-# Index of the node of a conforming interface of a `P4estMesh{2}` that is the node `(i, j)`
-# of the element with the `node_indices` of this interface, i.e., the inverse of the
-# indexing via `index_to_start_step_2d`
-@inline function interface_node_index_2d(node_indices::NTuple{2, NodeIndex.T}, i, j,
-                                         n_nodes)
-    if node_indices[1] === NodeIndex.Begin || node_indices[1] === NodeIndex.End
-        index, index_type = j, node_indices[2]
-    else
-        index, index_type = i, node_indices[1]
+# Index of the node of an element in one coordinate direction for the surface node `(i, j)`
+# of a face with the node index `index` in this direction. This is the result of the
+# "delayed indexing" with `index_to_start_step_3d` in the loops over surface nodes.
+@inline function element_node_index_3d(index::NodeIndex.T, i, j, n_nodes)
+    if index === NodeIndex.Begin
+        return 1
+    elseif index === NodeIndex.End
+        return n_nodes
+    elseif index === NodeIndex.IForward
+        return i
+    elseif index === NodeIndex.IBackward
+        return n_nodes + 1 - i
+    elseif index === NodeIndex.JForward
+        return j
+    else # if index === NodeIndex.JBackward
+        return n_nodes + 1 - j
     end
-    return index_type === NodeIndex.IForward ? index : n_nodes + 1 - index
+end
+
+@inline function element_node_indices_3d(node_indices::NTuple{3, NodeIndex.T}, i, j,
+                                         n_nodes)
+    return (element_node_index_3d(node_indices[1], i, j, n_nodes),
+            element_node_index_3d(node_indices[2], i, j, n_nodes),
+            element_node_index_3d(node_indices[3], i, j, n_nodes))
+end
+
+# Surface node `(i, j)` of a face with the `node_indices` of an element for the node
+# `element_indices` of this element at this face, i.e., the inverse of
+# `element_node_indices_3d`
+@inline function surface_node_indices_3d(node_indices::NTuple{3, NodeIndex.T},
+                                         element_indices, n_nodes)
+    i = j = 1
+    for d in 1:3
+        index = node_indices[d]
+        if index === NodeIndex.IForward
+            i = element_indices[d]
+        elseif index === NodeIndex.IBackward
+            i = n_nodes + 1 - element_indices[d]
+        elseif index === NodeIndex.JForward
+            j = element_indices[d]
+        elseif index === NodeIndex.JBackward
+            j = n_nodes + 1 - element_indices[d]
+        end
+    end
+    return i, j
 end
 
 # Specialized `Divergence` stage of the wall model, which needs the solution away from the
-# wall, see `WallModel`. The general method is in `solvers/dgsem_p4est/dg_2d_parabolic.jl`.
+# wall, see `WallModel`. The general method is in `solvers/dgsem_p4est/dg_3d_parabolic.jl`.
 function calc_boundary_flux!(cache, cache_parabolic, t,
                              boundary_condition_parabolic::BoundaryConditionNavierStokesWall{<:WallModel},
                              boundary_condition_indices,
-                             operator_type::Divergence, mesh::P4estMesh{2},
-                             equations_parabolic::CompressibleNavierStokesDiffusion2D,
+                             operator_type::Divergence, mesh::P4estMesh{3},
+                             equations_parabolic::CompressibleNavierStokesDiffusion3D,
                              surface_integral, dg::DG)
     (; boundaries, interfaces) = cache
-    (; node_coordinates, surface_flux_values, contravariant_vectors) = cache.elements
     (; u_transformed) = cache_parabolic.parabolic_container
+    (; node_coordinates, surface_flux_values, contravariant_vectors) = cache.elements
     (; face_to_interface, input_element) = boundary_condition_parabolic.boundary_condition_velocity
-    index_range = eachnode(dg)
     n_nodes = nnodes(dg)
 
     if input_element == 2
@@ -134,7 +169,7 @@ function calc_boundary_flux!(cache, cache_parabolic, t,
         for boundary_index in boundary_condition_indices
             element = boundaries.neighbor_ids[boundary_index]
             direction_index = indices2direction(boundaries.node_indices[boundary_index])
-            face = opposite_direction_2d(direction_index) + 4 * (element - 1)
+            face = opposite_direction(direction_index) + 6 * (element - 1)
             if iszero(face_to_interface[face])
                 error("`WallModel` with `input_element = 2` requires a conforming " *
                       "neighbor on the same MPI rank across the face of each wall " *
@@ -154,14 +189,13 @@ function calc_boundary_flux!(cache, cache_parabolic, t,
         element = boundaries.neighbor_ids[boundary_index]
         node_indices = boundaries.node_indices[boundary_index]
         direction_index = indices2direction(node_indices)
-
-        i_node_start, i_node_step = index_to_start_step_2d(node_indices[1], index_range)
-        j_node_start, j_node_step = index_to_start_step_2d(node_indices[2], index_range)
+        # Coordinate direction normal to the wall, see `indices2direction`
+        normal_dimension = (direction_index + 1) >> 1
 
         # Second element off the wall and the indexing of the interface between the
         # wall element (`node_indices_own`) and this neighbor (`node_indices_neighbor`)
         if input_element == 2
-            face = opposite_direction_2d(direction_index) + 4 * (element - 1)
+            face = opposite_direction(direction_index) + 6 * (element - 1)
             interface = abs(face_to_interface[face])
             side = face_to_interface[face] > 0 ? 1 : 2
             neighbor = interfaces.neighbor_ids[3 - side, interface]
@@ -172,46 +206,47 @@ function calc_boundary_flux!(cache, cache_parabolic, t,
             neighbor = element
             node_indices_own = node_indices_neighbor = node_indices
         end
-        i_neighbor_start, i_neighbor_step = index_to_start_step_2d(node_indices_neighbor[1],
-                                                                   index_range)
-        j_neighbor_start, j_neighbor_step = index_to_start_step_2d(node_indices_neighbor[2],
-                                                                   index_range)
 
-        i_node = i_node_start
-        j_node = j_node_start
-        for node_index in eachnode(dg)
+        for j in eachnode(dg), i in eachnode(dg)
             # Extract the parabolic flux dotted with the outward normal direction,
             # see `prolong2boundaries!`
             flux_inner = get_node_vars(boundaries.u, equations_parabolic, dg,
-                                       node_index, boundary_index)
+                                       i, j, boundary_index)
+
+            # Node of the wall element at the wall
+            i_node, j_node, k_node = element_node_indices_3d(node_indices, i, j,
+                                                             n_nodes)
 
             # The input point is the node of the wall element at its face opposite to
-            # the wall with the same tangential index as the wall node
-            i_input = direction_index <= 2 ? n_nodes + 1 - i_node : i_node
-            j_input = direction_index <= 2 ? j_node : n_nodes + 1 - j_node
+            # the wall with the same tangential indices as the wall node
+            indices_input = (i_node, j_node, k_node)
+            indices_input = Base.setindex(indices_input,
+                                          n_nodes + 1 - indices_input[normal_dimension],
+                                          normal_dimension)
             if input_element == 2
                 # The same point as node of the second element off the wall
-                interface_node = interface_node_index_2d(node_indices_own,
-                                                         i_input, j_input, n_nodes)
-                i_neighbor = i_neighbor_start + (interface_node - 1) * i_neighbor_step
-                j_neighbor = j_neighbor_start + (interface_node - 1) * j_neighbor_step
+                i_surface, j_surface = surface_node_indices_3d(node_indices_own,
+                                                               indices_input, n_nodes)
+                indices_neighbor = element_node_indices_3d(node_indices_neighbor,
+                                                           i_surface, j_surface,
+                                                           n_nodes)
                 u_input = get_node_vars(u_transformed, equations_parabolic, dg,
-                                        i_neighbor, j_neighbor, neighbor)
+                                        indices_neighbor..., neighbor)
             else
                 u_input = get_node_vars(u_transformed, equations_parabolic, dg,
-                                        i_input, j_input, element)
+                                        indices_input..., element)
             end
 
             # Outward-pointing normal direction (not normalized)
             normal_direction = get_normal_direction(direction_index,
                                                     contravariant_vectors,
-                                                    i_node, j_node, element)
+                                                    i_node, j_node, k_node, element)
 
             # Coordinates at the wall node and the distance of the input point to the wall
             x = get_node_coords(node_coordinates, equations_parabolic, dg,
-                                i_node, j_node, element)
+                                i_node, j_node, k_node, element)
             x_input = get_node_coords(node_coordinates, equations_parabolic, dg,
-                                      i_input, j_input, element)
+                                      indices_input..., element)
             wall_distance = -dot(x_input - x, normal_direction) / norm(normal_direction)
 
             flux_ = boundary_flux_wall_model(flux_inner, u_input, wall_distance,
@@ -221,11 +256,8 @@ function calc_boundary_flux!(cache, cache_parabolic, t,
 
             # Copy flux to element storage in the correct orientation
             for v in eachvariable(equations_parabolic)
-                surface_flux_values[v, node_index, direction_index, element] = flux_[v]
+                surface_flux_values[v, i, j, direction_index, element] = flux_[v]
             end
-
-            i_node += i_node_step
-            j_node += j_node_step
         end
     end
 

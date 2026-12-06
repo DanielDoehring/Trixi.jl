@@ -44,7 +44,7 @@ for human readability.
   is an experimental wall-stress model for wall-modeled large eddy simulations following
   Frère et al. (2017). It prescribes the wall shear stress computed from a law of the
   wall, e.g., `LawOfTheWallReichardt`. Currently, it is available for adiabatic walls of
-  `CompressibleNavierStokesDiffusion2D` on `P4estMesh{2}`es.
+  `CompressibleNavierStokesDiffusion3D` on `P4estMesh{3}`es (CPU only).
 
 #### Changed
 - Fixes non-periodic boundary conditions for `FDSBP` solvers on `TreeMesh{1}` and

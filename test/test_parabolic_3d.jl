@@ -1440,6 +1440,165 @@ end
     @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
 end
 
+@testitem "Parabolic3D: P4estMesh3D: WallModel boundary fluxes" setup=[
+    Setup,
+    Parabolic3D
+] tags=[:parabolic_part3] begin
+    using LinearAlgebra: norm
+
+    # Mesh with the curved walls y = h(x, z) and y = 1 + h(x, z) with
+    # h(x, z) = 0.05 * sin(pi * x) * cos(pi * z). With three layers of elements, the input
+    # points of the wall model, i.e., the nodes of the faces of the wall elements opposite
+    # to the walls, are shifted by 1/3 in y-direction from the wall nodes.
+    wall_shape(x, z) = 0.05 * sin(pi * x) * cos(pi * z)
+    mapping(xi, eta, zeta) = SVector(xi, 0.5 * (eta + 1) + wall_shape(xi, zeta), zeta)
+    equations = CompressibleEulerEquations3D(1.4)
+    function initial_condition_wall_model(x, t, equations)
+        rho = 1 + 0.1 * sin(pi * x[1]) * x[2]
+        v1 = 2 + x[2] + 0.3 * cos(pi * x[1])
+        v2 = 0.5 * sin(pi * x[1]) + 0.2 * x[2]
+        v3 = 1 - 0.4 * sin(pi * x[3]) + 0.3 * x[2]
+        p = 2 + 0.1 * cos(pi * x[1])
+        return prim2cons(SVector(rho, v1, v2, v3, p), equations)
+    end
+    solver = DGSEM(polydeg = 3, surface_flux = flux_lax_friedrichs)
+
+    function semidiscretization_wall_model(trees_per_dimension, equations_parabolic,
+                                           boundary_condition)
+        mesh = P4estMesh(trees_per_dimension, polydeg = 3, mapping = mapping,
+                         periodicity = (true, false, true))
+        boundary_conditions = (; y_neg = boundary_condition_slip_wall,
+                               y_pos = boundary_condition_slip_wall)
+        boundary_conditions_parabolic = (; y_neg = boundary_condition,
+                                         y_pos = boundary_condition)
+        return SemidiscretizationHyperbolicParabolic(mesh,
+                                                     (equations, equations_parabolic),
+                                                     initial_condition_wall_model,
+                                                     solver;
+                                                     boundary_conditions = (boundary_conditions,
+                                                                            boundary_conditions_parabolic))
+    end
+
+    for gradient_variables in (GradientVariablesPrimitive(), GradientVariablesEntropy()),
+        input_element in (1, 2)
+
+        equations_parabolic = CompressibleNavierStokesDiffusion3D(equations, mu = 0.01,
+                                                                  Prandtl = 0.72,
+                                                                  gradient_variables = gradient_variables)
+        heat_bc = Adiabatic((x, t, equations) -> 0.1 * sin(pi * x[1]))
+        boundary_condition = BoundaryConditionNavierStokesWall(WallModel(input_element = input_element),
+                                                               heat_bc)
+        semi = semidiscretization_wall_model((4, 3, 2), equations_parabolic,
+                                             boundary_condition)
+        (; boundaries) = semi.cache
+        (; node_coordinates, contravariant_vectors, surface_flux_values) = semi.cache.elements
+        n_nodes = Trixi.nnodes(solver)
+
+        # Double the velocity in the middle layer of elements, i.e., in the second
+        # elements off the walls, to distinguish the input from the first and second element
+        u_ode = Trixi.compute_coefficients(0.0, semi)
+        u = Trixi.wrap_array(u_ode, semi)
+        for element in Trixi.eachelement(solver, semi.cache)
+            y_mean = sum(node_coordinates[2, i, j, k, element] -
+                         wall_shape(node_coordinates[1, i, j, k, element],
+                                    node_coordinates[3, i, j, k, element])
+                         for k in Trixi.eachnode(solver), j in Trixi.eachnode(solver),
+                             i in Trixi.eachnode(solver)) / n_nodes^3
+            if 1 / 3 < y_mean < 2 / 3
+                for k in Trixi.eachnode(solver), j in Trixi.eachnode(solver),
+                    i in Trixi.eachnode(solver)
+
+                    rho, v1, v2, v3, p = cons2prim(Trixi.get_node_vars(u, equations,
+                                                                       solver, i, j, k,
+                                                                       element),
+                                                   equations)
+                    Trixi.set_node_vars!(u,
+                                         prim2cons(SVector(rho, 2 * v1, 2 * v2, 2 * v3,
+                                                           p), equations),
+                                         equations, solver, i, j, k, element)
+                end
+            end
+        end
+        du_ode = similar(u_ode)
+        Trixi.rhs_parabolic!(du_ode, u_ode, semi, 0.0)
+
+        # Compare with the boundary fluxes for the solution at the input points
+        transformation = Trixi.gradient_variable_transformation(equations_parabolic)
+        velocity_factor = input_element == 2 ? 2 : 1
+        max_error = 0.0
+        for boundary in Trixi.eachboundary(solver, semi.cache)
+            element = boundaries.neighbor_ids[boundary]
+            node_indices = boundaries.node_indices[boundary]
+            direction = Trixi.indices2direction(node_indices)
+            # The input points are above the bottom wall and below the top wall
+            shift = direction == 3 ? 1 / 3 : -1 / 3
+            for j_surface in Trixi.eachnode(solver), i_surface in Trixi.eachnode(solver)
+                i, j, k = Trixi.element_node_indices_3d(node_indices, i_surface,
+                                                        j_surface, n_nodes)
+                x = Trixi.get_node_coords(node_coordinates, equations, solver,
+                                          i, j, k, element)
+                normal_direction = Trixi.get_normal_direction(direction,
+                                                              contravariant_vectors,
+                                                              i, j, k, element)
+                u_initial = initial_condition_wall_model(x + SVector(0, shift, 0), 0.0,
+                                                         equations)
+                rho, v1, v2, v3, p = cons2prim(u_initial, equations)
+                u_input = prim2cons(SVector(rho, velocity_factor * v1,
+                                            velocity_factor * v2, velocity_factor * v3,
+                                            p), equations)
+                wall_distance = abs(shift * normal_direction[2]) / norm(normal_direction)
+                flux_expected = Trixi.boundary_flux_wall_model(zero(SVector{5, Float64}),
+                                                               transformation(u_input,
+                                                                              equations_parabolic),
+                                                               wall_distance,
+                                                               normal_direction, x, 0.0,
+                                                               boundary_condition,
+                                                               equations_parabolic)
+                flux = Trixi.get_node_vars(surface_flux_values, equations_parabolic,
+                                           solver, i_surface, j_surface, direction,
+                                           element)
+                max_error = max(max_error, maximum(abs, flux - flux_expected))
+            end
+        end
+        @test max_error < 1.0e-13
+    end
+
+    # With a single layer of elements, there is no second element off the walls
+    equations_parabolic = CompressibleNavierStokesDiffusion3D(equations, mu = 0.01,
+                                                              Prandtl = 0.72)
+    heat_bc = Adiabatic((x, t, equations) -> 0.0)
+    for input_element in (1, 2)
+        boundary_condition = BoundaryConditionNavierStokesWall(WallModel(input_element = input_element),
+                                                               heat_bc)
+        semi = semidiscretization_wall_model((4, 1, 2), equations_parabolic,
+                                             boundary_condition)
+        u_ode = Trixi.compute_coefficients(0.0, semi)
+        du_ode = similar(u_ode)
+        if input_element == 1
+            Trixi.rhs_parabolic!(du_ode, u_ode, semi, 0.0)
+            @test all(isfinite, du_ode)
+        else
+            @test_throws ErrorException Trixi.rhs_parabolic!(du_ode, u_ode, semi, 0.0)
+        end
+    end
+end
+
+@testitem "Parabolic3D: P4estMesh3D: elixir_navierstokes_channel_flow_wall_model.jl" setup=[
+    Setup,
+    Parabolic3D
+] tags=[:parabolic_part3] begin
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "p4est_3d_dgsem",
+                                 "elixir_navierstokes_channel_flow_wall_model.jl"),
+                        trees_per_dimension=(4, 4, 2),
+                        tspan=(0.0, 0.01),
+                        l2=[0.0, 0.0, 0.0, 0.0, 0.0],
+                        linf=[0.0, 0.0, 0.0, 0.0, 0.0])
+    # Ensure that we do not have excessive memory allocations
+    # (e.g., from type instabilities)
+    @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)
+    @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
+end
+
 @testitem "Parabolic3D: TreeMesh3D: elixir_euler_laplace_diffusion.jl" setup=[
     Setup,
     Parabolic3D

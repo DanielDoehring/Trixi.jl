@@ -1122,33 +1122,6 @@ end
                                                            t, operator_divergence,
                                                            equations_parabolic)) ==
                   RealT
-
-            # Wall model
-            law_of_the_wall = LawOfTheWallReichardt(kappa = RealT(0.38), C = RealT(4.1))
-            @test typeof(@inferred Trixi.friction_velocity(RealT(2), RealT(0.1),
-                                                           RealT(0.01),
-                                                           law_of_the_wall)) == RealT
-            boundary_condition_wall_model = BoundaryConditionNavierStokesWall(WallModel(law_of_the_wall),
-                                                                              heat_bc_right)
-            u_wall_model = prim2cons(SVector(one(RealT), RealT(2), one(RealT), RealT(3)),
-                                     equations)
-            w_wall_model = Trixi.gradient_variable_transformation(equations_parabolic)(u_wall_model,
-                                                                                       equations_parabolic)
-            normal_wall_model = SVector(RealT(3), RealT(4))
-            @test eltype(@inferred boundary_condition_wall_model(flux_inner, w_wall_model,
-                                                                 nothing, # `gradients_inner` placeholder
-                                                                 normal_wall_model,
-                                                                 x, t, operator_gradient,
-                                                                 equations_parabolic)) ==
-                  RealT
-            @test eltype(@inferred Trixi.boundary_flux_wall_model(flux_inner,
-                                                                  w_wall_model,
-                                                                  RealT(0.1),
-                                                                  normal_wall_model,
-                                                                  x, t,
-                                                                  boundary_condition_wall_model,
-                                                                  equations_parabolic)) ==
-                  RealT
         end
 
         adapted = @inferred Trixi.trixi_adapt(Array, Float32,
@@ -1293,6 +1266,34 @@ end
                                                            x,
                                                            t, operator_divergence,
                                                            equations_parabolic)) ==
+                  RealT
+
+            # Wall model
+            law_of_the_wall = LawOfTheWallReichardt(kappa = RealT(0.38), C = RealT(4.1))
+            @test typeof(@inferred Trixi.friction_velocity(RealT(2), RealT(0.1),
+                                                           RealT(0.01),
+                                                           law_of_the_wall)) == RealT
+            boundary_condition_wall_model = BoundaryConditionNavierStokesWall(WallModel(law_of_the_wall),
+                                                                              heat_bc_right)
+            u_wall_model = prim2cons(SVector(one(RealT), RealT(2), one(RealT), RealT(0.5),
+                                             RealT(3)),
+                                     equations)
+            w_wall_model = Trixi.gradient_variable_transformation(equations_parabolic)(u_wall_model,
+                                                                                       equations_parabolic)
+            normal_wall_model = SVector(RealT(3), RealT(4), RealT(12))
+            @test eltype(@inferred boundary_condition_wall_model(flux_inner, w_wall_model,
+                                                                 nothing, # `gradients_inner` placeholder
+                                                                 normal_wall_model,
+                                                                 x, t, operator_gradient,
+                                                                 equations_parabolic)) ==
+                  RealT
+            @test eltype(@inferred Trixi.boundary_flux_wall_model(flux_inner,
+                                                                  w_wall_model,
+                                                                  RealT(0.1),
+                                                                  normal_wall_model,
+                                                                  x, t,
+                                                                  boundary_condition_wall_model,
+                                                                  equations_parabolic)) ==
                   RealT
         end
 

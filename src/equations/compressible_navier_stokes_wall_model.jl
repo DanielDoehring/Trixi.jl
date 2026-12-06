@@ -71,8 +71,8 @@ wall, i.e., their wall distance is the height of the wall-adjacent element.
   of the neighbor across this face, as recommended by Frère et al. (2017). The wall-adjacent
   element then acts as a buffer element, for which they recommend an even polynomial degree.
   The neighbor must be a conforming neighbor on the same MPI rank. Thus, this does not work
-  with mortars (e.g., from AMR) between the first and second element off the wall or with
-  elements that have walls on opposite faces.
+  with mortars (e.g., from AMR) or MPI interfaces between the first and second element off
+  the wall or with elements that have walls on opposite faces.
 - `input_element = 1`: Use the solution of the wall-adjacent element at the same points.
   This needs no data of other elements, but the input is taken from the element that is
   most affected by the under-resolution of the flow near the wall.
@@ -83,8 +83,10 @@ becomes internal energy, which models the dissipation in the unresolved layer at
 
 !!! warning "Experimental implementation"
     This is an experimental feature and may change in future releases.
-    Currently, it is only implemented for the [`CompressibleNavierStokesDiffusion2D`](@ref)
-    equations on a [`P4estMesh`](@ref) in 2D on CPUs and for adiabatic walls.
+    Currently, it is only implemented for the [`CompressibleNavierStokesDiffusion3D`](@ref)
+    equations on a [`P4estMesh`](@ref) in 3D on CPUs and for adiabatic walls.
+    The wall model is meant for three-dimensional turbulent flows, in which the resolved
+    turbulent fluctuations transport momentum towards the wall.
 """
 struct WallModel{Law}
     law::Law
@@ -109,7 +111,7 @@ end
 
 # The `Divergence` stage needs the solution away from the wall, which is not passed to
 # boundary conditions. Thus, it is implemented in specialized methods of
-# `calc_boundary_flux!`, see `compressible_navier_stokes_wall_model_2d.jl`.
+# `calc_boundary_flux!`, see `compressible_navier_stokes_wall_model_3d.jl`.
 function (boundary_condition::BoundaryConditionNavierStokesWall{<:WallModel})(flux_inner,
                                                                               u_inner,
                                                                               gradients_inner,
@@ -117,6 +119,6 @@ function (boundary_condition::BoundaryConditionNavierStokesWall{<:WallModel})(fl
                                                                               x, t,
                                                                               operator_type::Divergence,
                                                                               equations)
-    throw(ArgumentError("`WallModel` is only implemented for the `P4estMesh` in 2D"))
+    throw(ArgumentError("`WallModel` is only implemented for the `P4estMesh` in 3D on CPUs"))
 end
 end # @muladd

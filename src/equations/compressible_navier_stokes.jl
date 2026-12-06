@@ -176,4 +176,4 @@ include("compressible_navier_stokes_3d.jl")
 # Wall-stress model for wall-modeled large eddy simulations
 include("law_of_the_wall_reichardt.jl")
 include("compressible_navier_stokes_wall_model.jl")
-include("compressible_navier_stokes_wall_model_2d.jl")
+include("compressible_navier_stokes_wall_model_3d.jl")
