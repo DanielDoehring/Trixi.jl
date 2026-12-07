@@ -1411,22 +1411,18 @@ end
             @test Trixi.thermal_conductivity_over_viscosity(u_transformed, equations) ≈
                   kappa / mu
 
-            # The heat flux is kappa * dT/dx for a pure temperature gradient
+            # The heat flux is kappa * dT/dx for a pure temperature gradient, i.e.,
+            # the gradient of the transformed variables along a path in the
+            # thermodynamic variables (V, v, T) with constant V and v
             dTdx = 1.0e3
-            gradient_prim = setindex(zero(u), dTdx, length(u))
-            if gradient_variables isa GradientVariablesPrimitive
-                gradient = gradient_prim
-            else
-                # The entropy variables w satisfy dw_last = dT / T^2
-                gradient = ForwardDiff.derivative(s -> cons2entropy(thermo2cons(Trixi.cons2thermo(u,
-                                                                                                  euler) +
-                                                                                s *
-                                                                                setindex(zero(u),
-                                                                                         dTdx,
-                                                                                         length(u)),
-                                                                                euler),
-                                                                    euler), 0.0)
-            end
+            thermo = Trixi.cons2thermo(u, euler)
+            direction_T = Base.setindex(zero(thermo), dTdx, length(thermo))
+            transformation = Trixi.gradient_variable_transformation(equations)
+            gradient = ForwardDiff.derivative(s -> transformation(thermo2cons(thermo +
+                                                                              s *
+                                                                              direction_T,
+                                                                              euler),
+                                                                  equations), 0.0)
             for orientation in orientations
                 gradients = ntuple(i -> i == orientation ? gradient : zero(gradient),
                                    ndims(euler))

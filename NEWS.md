@@ -13,6 +13,14 @@ for human readability.
   accept a state-dependent Prandtl number. Like the dynamic viscosity `mu`, the keyword
   argument `Prandtl` can be a constant or a function `Prandtl(u, equations)`, e.g., of the
   temperature.
+- The compressible Navier-Stokes equations `CompressibleNavierStokesDiffusion1D` and
+  `CompressibleNavierStokesDiffusion2D` can be combined with the
+  `NonIdealCompressibleEulerEquations1D` and `NonIdealCompressibleEulerEquations2D` for
+  equations of state obeying the ideal gas law, e.g., the thermally perfect gas
+  `ThermallyPerfectGas9PolyFit` with temperature-dependent heat capacities.
+  The new `PrandtlNumberEucken` provides a temperature-dependent Prandtl number based on
+  the (modified) Eucken relation of kinetic theory.
+- `boundary_condition_slip_wall` is now available for `NonIdealCompressibleEulerEquations1D`.
 - Auxiliary variables are now also supported for `DGSEM` on (also statically refined)
   serial `P4estMesh{2}`es without AMR, also on GPUs (nonconservative terms only with
   combined conservative and nonconservative fluxes). The new equations
