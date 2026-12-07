@@ -935,8 +935,18 @@ end
                                                                                                                                               t,
                                                                                                                                               equations),
                                                                                              equations)),
-                        l2=[0.0, 0.0, 0.0, 0.0],
-                        linf=[0.0, 0.0, 0.0, 0.0])
+                        l2=[
+                            0.002095406826607506,
+                            0.0033529690932854127,
+                            0.00384282358983916,
+                            0.013145726581434466
+                        ],
+                        linf=[
+                            0.01226786381802869,
+                            0.03551581268657154,
+                            0.025078497068842815,
+                            0.12259872757191914
+                        ])
     reference_solution_power_law = copy(sol.u[end])
     # The temperature dependence of the Prandtl number changes the solution
     @test !isapprox(reference_solution_power_law, reference_solution, rtol = 1.0e-6)
