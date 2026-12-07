@@ -248,6 +248,38 @@ end
     @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
 end
 
+@testitem "Parabolic1D: TreeMesh1D: elixir_navierstokes_convergence_periodic_cfl.jl (thermal conductivity)" setup=[
+    Setup,
+    Parabolic1D
+] tags=[:parabolic_part1] begin
+    # Specifying the thermal conductivity kappa = gamma * mu * R / ((gamma - 1) * Pr)
+    # (with R = 1) corresponding to the constant Prandtl number of the elixir must
+    # reproduce the results, including the parabolic time step restriction.
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "tree_1d_dgsem",
+                                 "elixir_navierstokes_convergence_periodic_cfl.jl"),
+                        equations_parabolic=CompressibleNavierStokesDiffusion1D(equations,
+                                                                                mu = mu(),
+                                                                                kappa = equations.gamma *
+                                                                                        mu() /
+                                                                                        ((equations.gamma -
+                                                                                          1) *
+                                                                                         prandtl_number())),
+                        l2=[
+                            0.00011595398570440672,
+                            6.274464247878942e-5,
+                            0.00028200244192273934
+                        ],
+                        linf=[
+                            0.0006396599382685331,
+                            0.00036070632759921395,
+                            0.0016361696559314964
+                        ])
+    # Ensure that we do not have excessive memory allocations
+    # (e.g., from type instabilities)
+    @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)
+    @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
+end
+
 @testitem "Parabolic1D: TreeMesh1D: elixir_navierstokes_convergence_periodic.jl: GradientVariablesEntropy" setup=[
     Setup,
     Parabolic1D

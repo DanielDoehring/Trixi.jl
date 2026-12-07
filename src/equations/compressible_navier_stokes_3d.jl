@@ -6,8 +6,8 @@
 #! format: noindent
 
 @doc raw"""
-    CompressibleNavierStokesDiffusion3D(equations; mu, Prandtl, R=1,
-                                        gradient_variables=GradientVariablesPrimitive())
+    CompressibleNavierStokesDiffusion3D(equations; mu, Prandtl=nothing, kappa=nothing,
+                                        R=1, gradient_variables=GradientVariablesPrimitive())
 
 Contains the diffusion (i.e. parabolic) terms applied
 to mass, momenta, and total energy together with the advective terms from
@@ -16,18 +16,25 @@ the [`CompressibleEulerEquations3D`](@ref).
 - `equations`: instance of the [`CompressibleEulerEquations3D`](@ref)
 - `mu`: dynamic viscosity,
 - `Prandtl`: Prandtl number,
+- `kappa`: thermal conductivity,
 - `R`: specific gas constant (defaults to 1),
 - `gradient_variables`: which variables the gradients are taken with respect to.
                         Defaults to [`GradientVariablesPrimitive()`](@ref).
                         For an entropy stable formulation, use [`GradientVariablesEntropy()`](@ref).
 
-Fluid properties such as the specific gas constant ``R`` and the dynamic viscosity
-``\mu`` can be provided in any consistent unit system, e.g.,
-[``R``] = J kg⁻¹ K⁻¹ and [``\mu``] = kg m⁻¹ s⁻¹.
+Exactly one of `Prandtl` and `kappa` must be specified.
+
+Fluid properties such as the specific gas constant ``R``, the dynamic viscosity
+``\mu``, and the thermal conductivity ``\kappa`` can be provided in any consistent unit system, e.g.,
+[``R``] = J kg⁻¹ K⁻¹, [``\mu``] = kg m⁻¹ s⁻¹, and [``\kappa``] = W m⁻¹ K⁻¹.
 The viscosity ``\mu`` may be a constant or a function of the current state, e.g.,
 depending on temperature (Sutherland's law): ``\mu = \mu(T)``.
 In the latter case, the function `mu` needs to have the signature `mu(u, equations)`.
+The same applies to the thermal conductivity ``\kappa``, i.e., `kappa` may be a constant
+or a function with signature `kappa(u, equations)`, e.g., ``\kappa = \kappa(T)``.
 Note that `u` is assumed to be the "transformed" variables according to [`gradient_variable_transformation`](@ref).
+The velocity and temperature can be obtained from these via
+`Trixi.convert_transformed_to_velocity_temperature(u, equations)` for all gradient variables.
 
 The particular form of the compressible Navier-Stokes implemented is
 ```math
@@ -66,7 +73,10 @@ the thermal conductivity is
 ```math
 \kappa = \frac{\gamma \mu R}{(\gamma - 1)\textrm{Pr}}.
 ```
-From this combination of temperature ``T`` and thermal conductivity ``\kappa`` we see
+Alternatively, the thermal conductivity ``\kappa`` can be specified directly via the
+keyword argument `kappa`.
+For a constant Prandtl number and an ideal gas,
+from this combination of temperature ``T`` and thermal conductivity ``\kappa`` we see
 that the gas constant `R` cancels and the heat flux becomes
 ```math
 \mathbf{q} = -\kappa\nabla\left(T\right) = -\frac{\gamma \mu}{(\gamma - 1)\textrm{Pr}}\nabla\left(\frac{p}{\rho}\right).
@@ -89,16 +99,18 @@ w_2 = \frac{\rho v_1}{p},\, w_3 = \frac{\rho v_2}{p},\, w_4 = \frac{\rho v_3}{p}
 ```
 """
 struct CompressibleNavierStokesDiffusion3D{GradientVariables, RealT <: Real, Mu,
-                                           E <: AbstractCompressibleEulerEquations{3}} <:
+                                           E <: AbstractCompressibleEulerEquations{3},
+                                           Kappa} <:
        AbstractCompressibleNavierStokesDiffusion{3, 5, GradientVariables}
     # TODO: parabolic
     # Add NGRADS as a type parameter here and in AbstractEquationsParabolic, add `ngradients(...)` accessor function
 
     R::RealT                # specific gas constant
     mu::Mu                  # viscosity
-    Pr::RealT               # Prandtl number
-    kappa_over_mu::RealT    # modified thermal conductivity for Fourier's law
-    max_visc_cond::RealT    # max(4/3, gamma/Pr) used for parabolic cfl => `max_diffusivity`
+    Pr::RealT               # Prandtl number (NaN if `kappa` is specified)
+    kappa_over_mu::RealT    # modified thermal conductivity for Fourier's law (NaN if `kappa` is specified)
+    max_visc_cond::RealT    # max(4/3, gamma/Pr) used for parabolic cfl => `max_diffusivity` (NaN if `kappa` is specified)
+    kappa::Kappa            # thermal conductivity (`nothing` for constant Prandtl number)
 
     equations_hyperbolic::E # `CompressibleEulerEquations3D`
     gradient_variables::GradientVariables # `GradientVariablesPrimitive` or `GradientVariablesEntropy`
@@ -106,31 +118,42 @@ end
 
 # default to primitive gradient variables
 function CompressibleNavierStokesDiffusion3D(equations::CompressibleEulerEquations3D;
-                                             mu, Prandtl, R = 1,
+                                             mu, Prandtl = nothing, kappa = nothing,
+                                             R = 1,
                                              gradient_variables = GradientVariablesPrimitive())
+    check_thermal_conductivity_arguments(Prandtl, kappa)
     @unpack gamma, inv_gamma_minus_one = equations
 
-    Pr = promote_type(typeof(gamma), typeof(Prandtl), typeof(R))(Prandtl)
-    R = convert(typeof(Pr), R)
-    # Under the assumption of constant Prandtl number the thermal conductivity
-    # constant is kappa = gamma μ * R / ((gamma-1) Prandtl).
-    # Important note! Factor of μ is accounted for later in `flux`.
-    # This avoids recomputation of kappa for non-constant μ.
-    kappa_over_mu = gamma * inv_gamma_minus_one * R / Pr
+    if isnothing(kappa)
+        Pr = promote_type(typeof(gamma), typeof(Prandtl), typeof(R))(Prandtl)
+        R = convert(typeof(Pr), R)
+        # Under the assumption of constant Prandtl number the thermal conductivity
+        # constant is kappa = gamma μ R / ((gamma-1) Prandtl).
+        # Important note! Factor of μ is accounted for later in `flux`.
+        # This avoids recomputation of kappa for non-constant μ.
+        kappa_over_mu = gamma * inv_gamma_minus_one * R / Pr
 
-    # See eq (3.25) from https://elib.dlr.de/50794/1/rdwight-PhDThesis-ImplicitAndAdjoint.pdf
-    # and the relation (gamma - 1) * kappa = gamma * mu * R / Pr
-    # which follows from Pr = c_p * mu / kappa and c_p = gamma * R / (gamma - 1)
-    gamma_over_Pr = gamma / Pr
-    max_visc_cond = max(convert(typeof(gamma_over_Pr), 4) / 3, gamma_over_Pr)
+        # See eq (3.25) from https://elib.dlr.de/50794/1/rdwight-PhDThesis-ImplicitAndAdjoint.pdf
+        # and the relation (gamma - 1) * kappa = gamma * mu * R / Pr
+        # which follows from Pr = c_p * mu / kappa and c_p = gamma * R / (gamma - 1)
+        gamma_over_Pr = gamma / Pr
+        max_visc_cond = max(convert(typeof(gamma_over_Pr), 4) / 3, gamma_over_Pr)
+    else
+        # The thermal conductivity `kappa` is specified directly. Thus, the
+        # quantities depending on the Prandtl number are not used.
+        R = convert(promote_type(typeof(gamma), typeof(R)), R)
+        Pr = kappa_over_mu = max_visc_cond = convert(typeof(R), NaN)
+    end
 
     return CompressibleNavierStokesDiffusion3D{typeof(gradient_variables),
                                                typeof(Pr), typeof(mu),
-                                               typeof(equations)}(R, mu, Pr,
-                                                                  kappa_over_mu,
-                                                                  max_visc_cond,
-                                                                  equations,
-                                                                  gradient_variables)
+                                               typeof(equations),
+                                               typeof(kappa)}(R, mu, Pr,
+                                                              kappa_over_mu,
+                                                              max_visc_cond,
+                                                              kappa,
+                                                              equations,
+                                                              gradient_variables)
 end
 
 # Together with our specialization of `Adapt.adapt_structure`,
@@ -140,11 +163,14 @@ end
 function Base.similar(equations::CompressibleNavierStokesDiffusion3D,
                       ::Type{NewRealT}) where {NewRealT}
     mu = equations.mu isa Real ? convert(NewRealT, equations.mu) : equations.mu
+    kappa = equations.kappa isa Real ? convert(NewRealT, equations.kappa) :
+            equations.kappa
+    # The Prandtl number is only used if the thermal conductivity is not specified
+    Prandtl = isnothing(kappa) ? convert(NewRealT, equations.Pr) : nothing
     return CompressibleNavierStokesDiffusion3D(similar(equations.equations_hyperbolic,
                                                        NewRealT);
-                                               mu = mu,
-                                               Prandtl = convert(NewRealT,
-                                                                 equations.Pr),
+                                               mu = mu, Prandtl = Prandtl,
+                                               kappa = kappa,
                                                R = convert(NewRealT, equations.R),
                                                gradient_variables = equations.gradient_variables)
 end
@@ -219,15 +245,6 @@ end
     # ((v2)_z + (v3)_y)
     tau_23 = dv2dz + dv3dy # = tau_32
 
-    # Fourier's law q = -kappa * grad(T) = -kappa * grad(p / (R rho))
-    # with thermal conductivity constant kappa = gamma μ R / ((gamma-1) Pr)
-    # Note, the gas constant R cancels mathematically in this formulation. However,
-    # it is included in both `kappa_over_mu` and the temperature gradient since the
-    # gradient variables and boundary conditions use the temperature T = p / (R rho).
-    q1 = equations.kappa_over_mu * dTdx
-    q2 = equations.kappa_over_mu * dTdy
-    q3 = equations.kappa_over_mu * dTdz
-
     # In the simplest cases, the user passed in `mu` or `mu()`
     # (which returns just a constant) but
     # more complex functions like Sutherland's law are possible.
@@ -235,13 +252,26 @@ end
     # by dispatching on the type of `equations.mu`.
     mu = dynamic_viscosity(u, equations)
 
+    # Fourier's law q = -kappa * grad(T). By default, the thermal conductivity is
+    # kappa = c_p μ / Pr for a constant Prandtl number, i.e.,
+    # kappa = gamma μ R / ((gamma-1) Pr) for an ideal gas with T = p / (R rho).
+    # Note, the gas constant R cancels mathematically in this formulation. However,
+    # it is included in both `kappa` and the temperature gradient since the
+    # gradient variables and boundary conditions use the temperature T = p / (R rho).
+    # Alternatively, a (state-dependent) thermal conductivity `kappa` can be specified.
+    # `thermal_conductivity` handles all cases by dispatching on `equations.kappa`.
+    kappa = thermal_conductivity(u, mu, equations)
+    q1 = kappa * dTdx
+    q2 = kappa * dTdy
+    q3 = kappa * dTdz
+
     if orientation == 1
         # parabolic flux components in the x-direction
         f1 = 0
         f2 = tau_11 * mu
         f3 = tau_12 * mu
         f4 = tau_13 * mu
-        f5 = (v1 * tau_11 + v2 * tau_12 + v3 * tau_13 + q1) * mu
+        f5 = (v1 * tau_11 + v2 * tau_12 + v3 * tau_13) * mu + q1
 
         return SVector(f1, f2, f3, f4, f5)
     elseif orientation == 2
@@ -251,7 +281,7 @@ end
         g2 = tau_12 * mu # tau_21 * mu
         g3 = tau_22 * mu
         g4 = tau_23 * mu
-        g5 = (v1 * tau_12 + v2 * tau_22 + v3 * tau_23 + q2) * mu
+        g5 = (v1 * tau_12 + v2 * tau_22 + v3 * tau_23) * mu + q2
 
         return SVector(g1, g2, g3, g4, g5)
     else # if orientation == 3
@@ -261,7 +291,7 @@ end
         h2 = tau_13 * mu # tau_31 * mu
         h3 = tau_23 * mu # tau_32 * mu
         h4 = tau_33 * mu
-        h5 = (v1 * tau_13 + v2 * tau_23 + v3 * tau_33 + q3) * mu
+        h5 = (v1 * tau_13 + v2 * tau_23 + v3 * tau_33) * mu + q3
 
         return SVector(h1, h2, h3, h4, h5)
     end
@@ -271,7 +301,8 @@ end
     max_diffusivity(u, equations_parabolic::CompressibleNavierStokesDiffusion3D)
 
 # Returns
-- `mu / u[1] * equations_parabolic.max_visc_cond` for the conservative variables `u`,
+- `mu / u[1] * equations_parabolic.max_visc_cond` for the conservative variables `u`
+  for an ideal gas with constant Prandtl number,
 where `mu` is the [`dynamic_viscosity`](@ref) evaluated for the transformed variables
 (see [`gradient_variable_transformation`](@ref)),
 and `max_visc_cond = max(4/3, gamma_over_Pr)` is computed in the constructor.
@@ -292,18 +323,31 @@ for the compressible Navier-Stokes equations see for instance
   See especially equations (2.79), (3.24), and (3.25) from Chapter 3.2.3
 
 The eigenvalues of the diffusivity matrix in 3D are
-``-\frac{\mu}{\rho} \{0, 4/3, 1, 1, \gamma/Pr\}``
+``-\frac{1}{\rho} \{0, 4/3 \mu, \mu, \mu, \kappa / c_v\}``
 and thus the largest absolute eigenvalue is
-``\frac{\mu}{\rho} \max(4/3, \gamma/Pr)``.
+``\frac{1}{\rho} \max(4/3 \mu, \kappa / c_v)``.
+For an ideal gas with constant Prandtl number, ``\kappa / c_v = \gamma \mu / Pr``.
+If the thermal conductivity `kappa` is specified, ``\kappa / c_v`` with
+``c_v = R / (\gamma - 1)`` is evaluated at the current state.
 """
 @inline function max_diffusivity(u,
-                                 equations_parabolic::CompressibleNavierStokesDiffusion3D)
+                                 equations_parabolic::CompressibleNavierStokesDiffusion3D{<:Any,
+                                                                                          <:Any,
+                                                                                          <:Any,
+                                                                                          <:Any,
+                                                                                          Nothing})
     # See for instance also the computation in FLUXO:
     # https://github.com/project-fluxo/fluxo/blob/c7e0cc9b7fd4569dcab67bbb6e5a25c0a84859f1/src/equation/navierstokes/calctimestep.f90#L122-L128
     #
     # Accordingly, the spectral radius/largest absolute eigenvalue can be computed as:
     return dynamic_viscosity_conservative(u, equations_parabolic) / u[1] *
            equations_parabolic.max_visc_cond
+end
+
+# User-specified thermal conductivity `kappa`
+@inline function max_diffusivity(u,
+                                 equations_parabolic::CompressibleNavierStokesDiffusion3D)
+    return max_diffusivity_kappa(u, equations_parabolic)
 end
 
 """

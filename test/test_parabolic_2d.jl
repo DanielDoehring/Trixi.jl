@@ -881,6 +881,110 @@ end
     @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
 end
 
+@testitem "Parabolic2D: TreeMesh2D: elixir_navierstokes_convergence.jl (thermal conductivity, isothermal walls)" setup=[
+    Setup,
+    Parabolic2D
+] tags=[:parabolic_part1] begin
+    # Specifying the thermal conductivity kappa = gamma * mu * R / ((gamma - 1) * Pr)
+    # (with R = 1) corresponding to the constant Prandtl number must reproduce the
+    # results with constant Prandtl number.
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "tree_2d_dgsem",
+                                 "elixir_navierstokes_convergence.jl"),
+                        initial_refinement_level=2, tspan=(0.0, 0.1),
+                        equations_parabolic=CompressibleNavierStokesDiffusion2D(equations,
+                                                                                mu = mu(),
+                                                                                kappa = equations.gamma *
+                                                                                        mu() /
+                                                                                        ((equations.gamma -
+                                                                                          1) *
+                                                                                         prandtl_number()),
+                                                                                gradient_variables = GradientVariablesEntropy()),
+                        heat_bc_top_bottom=Isothermal((x, t, equations) -> Trixi.temperature(initial_condition_navier_stokes_convergence_test(x,
+                                                                                                                                              t,
+                                                                                                                                              equations),
+                                                                                             equations)),
+                        l2=[
+                            0.0021349737347923716,
+                            0.0034301388278178365,
+                            0.0038928324473968836,
+                            0.012693611436338
+                        ],
+                        linf=[
+                            0.012244236275761766,
+                            0.03505406631430898,
+                            0.025099598505644406,
+                            0.11795616324985403
+                        ])
+    reference_solution = copy(sol.u[end])
+
+    # A temperature-dependent thermal conductivity following a Sutherland-type law
+    # with reference conductivity `kappa_ref`, reference temperature `T_ref`, and
+    # constant `C`.
+    function kappa_sutherland(kappa_ref, T_ref, C)
+        return function (u, equations)
+            T = last(Trixi.convert_transformed_to_velocity_temperature(u, equations))
+            return kappa_ref * (T_ref + C) / (T + C) * (T / T_ref)^1.5
+        end
+    end
+
+    # With R = 1, the temperature T = p / rho = rho of the initial condition is in [1.5, 2.5].
+    kappa_ref = 1.4 * 0.01 / (0.4 * 0.72)
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "tree_2d_dgsem",
+                                 "elixir_navierstokes_convergence.jl"),
+                        initial_refinement_level=2, tspan=(0.0, 0.1),
+                        equations_parabolic=CompressibleNavierStokesDiffusion2D(equations,
+                                                                                mu = mu(),
+                                                                                kappa = kappa_sutherland(kappa_ref,
+                                                                                                         2.0,
+                                                                                                         1.0)),
+                        heat_bc_top_bottom=Isothermal((x, t, equations) -> Trixi.temperature(initial_condition_navier_stokes_convergence_test(x,
+                                                                                                                                              t,
+                                                                                                                                              equations),
+                                                                                             equations)),
+                        l2=[
+                            0.002097065672289383,
+                            0.0033670938752173385,
+                            0.00384810142753133,
+                            0.013020346094348195
+                        ],
+                        linf=[
+                            0.012220786206422085,
+                            0.03551159237739621,
+                            0.025082360078756017,
+                            0.12140609070573483
+                        ])
+    reference_solution_sutherland = copy(sol.u[end])
+    # The temperature dependence of the thermal conductivity changes the solution
+    @test !isapprox(reference_solution_sutherland, reference_solution, rtol = 1.0e-6)
+
+    # Changing R scales the temperature by 1 / R. Thus, scaling the reference
+    # temperature and constant of the Sutherland-type law by 1 / R and the
+    # conductivity by R must not change the heat flux and the solution.
+    R = 6.7
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "tree_2d_dgsem",
+                                 "elixir_navierstokes_convergence.jl"),
+                        initial_refinement_level=2, tspan=(0.0, 0.1),
+                        equations_parabolic=CompressibleNavierStokesDiffusion2D(equations,
+                                                                                mu = mu(),
+                                                                                kappa = kappa_sutherland(R *
+                                                                                                         kappa_ref,
+                                                                                                         2.0 /
+                                                                                                         R,
+                                                                                                         1.0 /
+                                                                                                         R),
+                                                                                R = R),
+                        heat_bc_top_bottom=Isothermal((x, t, equations) -> Trixi.temperature(initial_condition_navier_stokes_convergence_test(x,
+                                                                                                                                              t,
+                                                                                                                                              equations),
+                                                                                             equations)))
+    @test sol.u[end] ≈ reference_solution_sutherland
+
+    # Ensure that we do not have excessive memory allocations
+    # (e.g., from type instabilities)
+    @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)
+    @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
+end
+
 @testitem "Parabolic2D: TreeMesh2D: elixir_navierstokes_convergence.jl (flux differencing)" setup=[
     Setup,
     Parabolic2D
