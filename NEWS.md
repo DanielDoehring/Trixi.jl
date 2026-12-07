@@ -10,9 +10,9 @@ for human readability.
 #### Added
 - The compressible Navier-Stokes equations `CompressibleNavierStokesDiffusion1D`,
   `CompressibleNavierStokesDiffusion2D`, and `CompressibleNavierStokesDiffusion3D`
-  accept the thermal conductivity via the new keyword argument `kappa` as an
-  alternative to a constant Prandtl number (`Prandtl`). Like the dynamic viscosity `mu`,
-  `kappa` can be a constant or a function of the state, e.g., of the temperature.
+  accept a state-dependent Prandtl number. Like the dynamic viscosity `mu`, the keyword
+  argument `Prandtl` can be a constant or a function `Prandtl(u, equations)`, e.g., of the
+  temperature.
 - Auxiliary variables are now also supported for `DGSEM` on (also statically refined)
   serial `P4estMesh{2}`es without AMR, also on GPUs (nonconservative terms only with
   combined conservative and nonconservative fluxes). The new equations

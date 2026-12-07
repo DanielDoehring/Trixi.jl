@@ -154,52 +154,49 @@ end
     return dynamic_viscosity(u_transformed, mu, equations)
 end
 
-@doc raw"""
-    thermal_conductivity(u, mu, equations)
-
-Wrapper for the thermal conductivity ``\kappa`` of Fourier's law that dispatches on
-the type of `equations.kappa`:
-- If `equations.kappa` is `nothing`, the thermal conductivity is computed from the
-  dynamic viscosity `mu` assuming a constant Prandtl number, i.e.,
-  ``\kappa = c_p \mu / \mathrm{Pr} = \gamma \mu R / ((\gamma - 1) \mathrm{Pr})``.
-- If `equations.kappa` is of `Real`-type, it is returned directly.
-- In all other cases, `equations.kappa` is assumed to be a function with arguments
-  `u` and `equations` and is called with these arguments.
-
-Note that `u` is assumed to be the "transformed" variables according to
-[`gradient_variable_transformation`](@ref) and `mu` is the
-[`dynamic_viscosity`](@ref) evaluated at `u`.
 """
-@inline function thermal_conductivity(u, mu, equations)
-    return thermal_conductivity(u, mu, equations.kappa, equations)
-end
-# Constant Prandtl number: `kappa_over_mu = c_p / Pr` is precomputed in the constructor
-@inline thermal_conductivity(u, mu, ::Nothing, equations) = equations.kappa_over_mu * mu
-@inline thermal_conductivity(u, mu, kappa::Real, equations) = kappa
-@inline thermal_conductivity(u, mu, kappa, equations) = kappa(u, equations)
+    prandtl_number(u, equations)
 
-# Estimate of the largest absolute eigenvalue of the diffusivity matrix for a
-# user-specified thermal conductivity `kappa`, see the docstrings of the
-# dimension-specific methods of `max_diffusivity`. The eigenvalues of the diffusivity
-# matrix are ``\{0, 4/3 \mu, \mu, \dots, \kappa / c_v\} / \rho`` with the
-# specific heat capacity at constant volume ``c_v = R / (\gamma - 1)``.
-# For a constant Prandtl number, ``\kappa / c_v = \gamma \mu / Pr``, which is the
-# expression precomputed in `max_visc_cond` and used in the specialized methods.
-@inline function max_diffusivity_kappa(u, equations)
+Wrapper for the Prandtl number that calls `prandtl_number(u, equations.Pr, equations)`,
+which dispatches on the type of `equations.Pr`.
+For constant `equations.Pr`, i.e., `equations.Pr` is of `Real`-type it is returned directly.
+In all other cases, `equations.Pr` is assumed to be a function with arguments
+`u` and `equations` and is called with these arguments.
+Note that `u` is assumed to be the "transformed" variables according to [`gradient_variable_transformation`](@ref).
+"""
+@inline prandtl_number(u, equations) = prandtl_number(u, equations.Pr, equations)
+@inline prandtl_number(u, Pr::Real, equations) = Pr
+@inline prandtl_number(u, Pr, equations) = Pr(u, equations)
+
+# Ratio of the thermal conductivity and the dynamic viscosity,
+# kappa / mu = c_p / Pr = gamma * R / ((gamma - 1) * Pr),
+# for the transformed variables `u`. For a constant Prandtl number,
+# this ratio is precomputed in the constructor.
+@inline function thermal_conductivity_over_viscosity(u, equations)
+    return thermal_conductivity_over_viscosity(u, equations.Pr, equations)
+end
+@inline function thermal_conductivity_over_viscosity(u, Pr::Real, equations)
+    return equations.kappa_over_mu
+end
+@inline function thermal_conductivity_over_viscosity(u, Pr, equations)
+    @unpack gamma, inv_gamma_minus_one, R = equations
+    return gamma * inv_gamma_minus_one * R / prandtl_number(u, Pr, equations)
+end
+
+# Largest absolute eigenvalue `mu / rho * max(4/3, gamma / Pr)` of the diffusivity
+# matrix for the conservative variables `u`, see the docstrings of the
+# dimension-specific methods of `max_diffusivity`.
+# For a constant Prandtl number, `max(4/3, gamma / Pr)` is precomputed in the
+# constructor as `max_visc_cond`.
+@inline function max_diffusivity_navier_stokes(u, Pr::Real, equations)
+    return dynamic_viscosity_conservative(u, equations) / u[1] * equations.max_visc_cond
+end
+@inline function max_diffusivity_navier_stokes(u, Pr, equations)
+    # Both the viscosity and the Prandtl number expect the transformed variables
     u_transformed = gradient_variable_transformation(equations)(u, equations)
     mu = dynamic_viscosity(u_transformed, equations)
-    kappa = thermal_conductivity(u_transformed, mu, equations)
-    c_v = equations.R * equations.inv_gamma_minus_one
-    return max(4 * mu / 3, kappa / c_v) / u[1]
-end
-
-# Check the keyword arguments of the constructors determining the thermal conductivity.
-function check_thermal_conductivity_arguments(Prandtl, kappa)
-    if isnothing(Prandtl) == isnothing(kappa)
-        throw(ArgumentError("Specify exactly one of the keyword arguments `Prandtl` " *
-                            "(constant Prandtl number) or `kappa` (thermal conductivity)."))
-    end
-    return nothing
+    gamma_over_Pr = equations.gamma / prandtl_number(u_transformed, Pr, equations)
+    return mu / u[1] * max(convert(typeof(gamma_over_Pr), 4) / 3, gamma_over_Pr)
 end
 
 """

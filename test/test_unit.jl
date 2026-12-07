@@ -1253,13 +1253,18 @@ end
     end
 end
 
-@testitem "Unit: Navier-Stokes thermal conductivity" setup=[Setup, UnitTests] tags=[:misc_part1] begin
-    # Specifying the thermal conductivity kappa = gamma * mu * R / ((gamma - 1) * Pr)
-    # as a constant or as a function of the state must give the same viscous fluxes
-    # and parabolic time step restrictions as the constant Prandtl number Pr.
-    gamma, mu, Prandtl, R = 1.4, 0.01, 0.72, 2.5
-    kappa = gamma * mu * R / ((gamma - 1) * Prandtl)
-    kappa_function(u, equations) = kappa
+@testitem "Unit: Navier-Stokes Prandtl function" setup=[Setup, UnitTests] tags=[:misc_part1] begin
+    # A state-dependent Prandtl number must give the same viscous fluxes and parabolic
+    # time step restrictions as the constant Prandtl number evaluated at the same state.
+    gamma, R = 1.4, 2.5
+    function prandtl_function(u, equations)
+        T = last(Trixi.convert_transformed_to_velocity_temperature(u, equations))
+        return 0.72 * (T / 0.5)^(-0.3)
+    end
+    function mu_sutherland(u, equations)
+        T = last(Trixi.convert_transformed_to_velocity_temperature(u, equations))
+        return 0.01 * (1 + 0.5) / (T + 0.5) * T^1.5
+    end
 
     test_cases = ((CompressibleEulerEquations1D(gamma),
                    CompressibleNavierStokesDiffusion1D,
@@ -1273,49 +1278,44 @@ end
                    SVector(0.3, -0.2, 0.7, -0.4, 0.5)))
 
     for (euler, NavierStokes, prim_vars, prim_direction) in test_cases,
-        gradient_variables in (GradientVariablesPrimitive(), GradientVariablesEntropy())
+        gradient_variables in (GradientVariablesPrimitive(), GradientVariablesEntropy()),
+        mu in (0.01, mu_sutherland)
 
-        equations_prandtl = NavierStokes(euler; mu, Prandtl, R, gradient_variables)
-        equations_kappa = NavierStokes(euler; mu, kappa, R, gradient_variables)
-        equations_kappa_function = NavierStokes(euler; mu, kappa = kappa_function, R,
-                                                gradient_variables)
+        equations_function = NavierStokes(euler; mu, Prandtl = prandtl_function, R,
+                                          gradient_variables)
+        @test isnan(equations_function.kappa_over_mu)
+        @test isnan(equations_function.max_visc_cond)
 
         # Transformed variables and their gradients along a path in state space
-        transformation = Trixi.gradient_variable_transformation(equations_prandtl)
+        transformation = Trixi.gradient_variable_transformation(equations_function)
         function w(s)
             transformation(prim2cons(prim_vars + s * prim_direction, euler),
-                           equations_prandtl)
+                           equations_function)
         end
         u_transformed = w(0.0)
         gradient = ForwardDiff.derivative(w, 0.0)
         gradients = ntuple(i -> i * gradient, ndims(euler))
 
+        # Constant Prandtl number evaluated at the current state
+        Prandtl = prandtl_function(u_transformed, equations_function)
+        @test Trixi.prandtl_number(u_transformed, equations_function) == Prandtl
+        equations_constant = NavierStokes(euler; mu, Prandtl, R, gradient_variables)
+
         for orientation in 1:ndims(euler)
-            flux_prandtl = flux(u_transformed, gradients, orientation,
-                                equations_prandtl)
-            @test flux(u_transformed, gradients, orientation, equations_kappa) ≈
-                  flux_prandtl
-            @test flux(u_transformed, gradients, orientation,
-                       equations_kappa_function) ≈ flux_prandtl
+            @test flux(u_transformed, gradients, orientation, equations_function) ≈
+                  flux(u_transformed, gradients, orientation, equations_constant)
         end
 
         u = prim2cons(prim_vars, euler)
-        @test Trixi.max_diffusivity(u, equations_kappa) ≈
-              Trixi.max_diffusivity(u, equations_prandtl)
-        @test Trixi.max_diffusivity(u, equations_kappa_function) ≈
-              Trixi.max_diffusivity(u, equations_prandtl)
+        @test Trixi.max_diffusivity(u, equations_function) ≈
+              Trixi.max_diffusivity(u, equations_constant)
 
-        # Conversion of the real type keeps the thermal conductivity
-        equations_float32 = similar(equations_kappa, Float32)
-        @test equations_float32.kappa isa Float32
+        # Conversion of the real type keeps the Prandtl function
+        equations_float32 = similar(equations_function, Float32)
+        @test equations_float32.Pr === prandtl_function
         @test equations_float32.R isa Float32
-        @test isnan(equations_float32.Pr)
-        @test similar(equations_kappa_function, Float32).kappa === kappa_function
-        @test isnothing(similar(equations_prandtl, Float32).kappa)
-
-        # Exactly one of `Prandtl` and `kappa` must be specified
-        @test_throws ArgumentError NavierStokes(euler; mu)
-        @test_throws ArgumentError NavierStokes(euler; mu, Prandtl, kappa)
+        @test equations_float32.kappa_over_mu isa Float32
+        @test similar(equations_constant, Float32).Pr isa Float32
     end
 end
 

@@ -248,22 +248,18 @@ end
     @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
 end
 
-@testitem "Parabolic1D: TreeMesh1D: elixir_navierstokes_convergence_periodic_cfl.jl (thermal conductivity)" setup=[
+@testitem "Parabolic1D: TreeMesh1D: elixir_navierstokes_convergence_periodic_cfl.jl (Prandtl function)" setup=[
     Setup,
     Parabolic1D
 ] tags=[:parabolic_part1] begin
-    # Specifying the thermal conductivity kappa = gamma * mu * R / ((gamma - 1) * Pr)
-    # (with R = 1) corresponding to the constant Prandtl number of the elixir must
-    # reproduce the results, including the parabolic time step restriction.
+    # Specifying the constant Prandtl number of the elixir as a function of the state
+    # must reproduce the results, including the parabolic time step restriction.
     @test_trixi_include(joinpath(EXAMPLES_DIR, "tree_1d_dgsem",
                                  "elixir_navierstokes_convergence_periodic_cfl.jl"),
                         equations_parabolic=CompressibleNavierStokesDiffusion1D(equations,
                                                                                 mu = mu(),
-                                                                                kappa = equations.gamma *
-                                                                                        mu() /
-                                                                                        ((equations.gamma -
-                                                                                          1) *
-                                                                                         prandtl_number())),
+                                                                                Prandtl = (u,
+                                                                                equations) -> prandtl_number()),
                         l2=[
                             0.00011595398570440672,
                             6.274464247878942e-5,
