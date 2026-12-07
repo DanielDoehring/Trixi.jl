@@ -82,6 +82,9 @@ end
 # This is not a required interface function, but specializing it
 # if an explicit function is available can improve performance.
 # For general EOS, this is calculated via a Newton solve.
+# The heat capacities of an ideal gas are constant
+@inline heat_capacity_constant_pressure(T, eos::IdealGas) = eos.gamma * eos.cv
+
 function temperature(V, e_internal, eos::IdealGas)
     (; cv) = eos
     T = e_internal / cv

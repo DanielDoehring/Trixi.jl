@@ -199,6 +199,82 @@ end
     return mu / u[1] * max(convert(typeof(gamma_over_Pr), 4) / 3, gamma_over_Pr)
 end
 
+# Specific heat capacity at constant pressure ``c_p(T)`` and specific gas constant ``R``
+# of the gas described by the compressible Navier-Stokes equations.
+# For an ideal gas, `c_p = gamma * R / (gamma - 1)` is constant. These are specialized
+# for non-ideal equations of state in `nonideal_compressible_navier_stokes.jl`.
+@inline function heat_capacity_constant_pressure(T,
+                                                 equations::AbstractCompressibleNavierStokesDiffusion)
+    @unpack gamma, inv_gamma_minus_one, R = equations
+    return gamma * inv_gamma_minus_one * R
+end
+@inline gas_constant_specific(equations::AbstractCompressibleNavierStokesDiffusion) = equations.R
+
+@doc raw"""
+    PrandtlNumberEucken(; factor_internal = 1.32)
+
+Temperature-dependent Prandtl number of a dilute polyatomic gas based on the
+Eucken relation of kinetic theory for the thermal conductivity. It can be passed as the
+keyword argument `Prandtl` to the compressible Navier-Stokes equations, e.g.,
+[`CompressibleNavierStokesDiffusion2D`](@ref).
+
+The thermal conductivity is split into the contributions of the translational and the
+internal (rotational and vibrational) degrees of freedom of the molecules,
+```math
+\kappa = \mu \left( \frac{5}{2} c_{v,\text{tr}} + f_\text{int} c_{v,\text{int}} \right)
+       = \mu \left( \frac{15}{4} R + f_\text{int} \left( c_p - \frac{5}{2} R \right) \right),
+```
+with the specific heat capacities ``c_{v,\text{tr}} = 3/2 R`` and
+``c_{v,\text{int}} = c_p - 5/2 R`` and the specific gas constant ``R``.
+Thus, the Prandtl number is
+```math
+\mathrm{Pr} = \frac{c_p \mu}{\kappa}
+            = \frac{c_p}{15/4 R + f_\text{int} \left( c_p - 5/2 R \right)}.
+```
+The factor `factor_internal` ``f_\text{int}`` determines the variant of the model:
+- ``f_\text{int} = 1`` yields the original Eucken relation
+  ``\kappa = \mu \left( c_p + 5/4 R \right)``, which is also known as the kinetic
+  theory model for the thermal conductivity in some CFD codes.
+- ``f_\text{int} = 1.32 \approx \rho D / \mu`` (default) yields the modified Eucken relation
+  of Hirschfelder, which accounts for the transport of internal energy by self-diffusion.
+
+For a gas with constant heat capacity ``c_p`` (e.g., [`CompressibleEulerEquations2D`](@ref)),
+the Prandtl number is constant, e.g., ``\mathrm{Pr} = 4 \gamma / (9 \gamma - 5)`` for
+``f_\text{int} = 1``. It becomes temperature-dependent for a thermally perfect gas with
+``c_p = c_p(T)`` such as [`ThermallyPerfectGas9PolyFit`](@ref) used with the
+[`NonIdealCompressibleEulerEquations2D`](@ref).
+
+References:
+- A. Eucken (1913)
+  Über das Wärmeleitvermögen, die spezifische Wärme und die innere Reibung der Gase.
+  Physikalische Zeitschrift 14, 324-332
+- J. O. Hirschfelder, C. F. Curtiss, R. B. Bird (1954)
+  Molecular Theory of Gases and Liquids.
+  John Wiley & Sons, New York
+- J. O. Hirschfelder (1957)
+  Heat Conductivity in Polyatomic or Electronically Excited Gases. II
+  [DOI: 10.1063/1.1743285](https://doi.org/10.1063/1.1743285)
+- B. E. Poling, J. M. Prausnitz, J. P. O'Connell (2001)
+  The Properties of Gases and Liquids, 5th edition, Section 10-3.
+  McGraw-Hill
+"""
+struct PrandtlNumberEucken{RealT <: Real}
+    factor_internal::RealT
+end
+
+PrandtlNumberEucken(; factor_internal = 1.32) = PrandtlNumberEucken(factor_internal)
+
+@inline function (model::PrandtlNumberEucken)(u, equations)
+    T = last(convert_transformed_to_velocity_temperature(u, equations))
+    c_p = heat_capacity_constant_pressure(T, equations)
+    R = gas_constant_specific(equations)
+    factor_internal = convert(typeof(c_p), model.factor_internal)
+
+    # kappa / mu = 15/4 R + f_int * (c_p - 5/2 R)
+    kappa_over_mu = 15 * R / 4 + factor_internal * (c_p - 5 * R / 2)
+    return c_p / kappa_over_mu
+end
+
 """
     have_constant_diffusivity(::AbstractCompressibleNavierStokesDiffusion)
 
@@ -217,3 +293,4 @@ if the diffusion term is linear in the variables/constant.
 include("compressible_navier_stokes_1d.jl")
 include("compressible_navier_stokes_2d.jl")
 include("compressible_navier_stokes_3d.jl")
+include("nonideal_compressible_navier_stokes.jl")

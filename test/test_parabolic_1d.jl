@@ -316,6 +316,54 @@ end
     @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
 end
 
+@testitem "Parabolic1D: TreeMesh1D: elixir_navierstokes_therm_perf_heat_conduction.jl" setup=[
+    Setup,
+    Parabolic1D
+] tags=[:parabolic_part1] begin
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "tree_1d_dgsem",
+                                 "elixir_navierstokes_therm_perf_heat_conduction.jl"),
+                        l2=[
+                            0.0014632049387279585,
+                            0.015111101489097153,
+                            4397.636274058393
+                        ],
+                        linf=[
+                            0.009197438719389606,
+                            0.020629290519042567,
+                            5035.05134322762
+                        ])
+    # Ensure that we do not have excessive memory allocations
+    # (e.g., from type instabilities)
+    @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)
+    @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
+end
+
+@testitem "Parabolic1D: TreeMesh1D: elixir_navierstokes_therm_perf_heat_conduction.jl: GradientVariablesEntropy" setup=[
+    Setup,
+    Parabolic1D
+] tags=[:parabolic_part1] begin
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "tree_1d_dgsem",
+                                 "elixir_navierstokes_therm_perf_heat_conduction.jl"),
+                        equations_parabolic=CompressibleNavierStokesDiffusion1D(equations,
+                                                                                mu = mu,
+                                                                                Prandtl = PrandtlNumberEucken(),
+                                                                                gradient_variables = GradientVariablesEntropy()),
+                        l2=[
+                            0.0014524573964720964,
+                            0.015081389275602848,
+                            4397.489305297416
+                        ],
+                        linf=[
+                            0.008578370930933055,
+                            0.02057116985341743,
+                            5033.889768654044
+                        ])
+    # Ensure that we do not have excessive memory allocations
+    # (e.g., from type instabilities)
+    @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)
+    @test_allocations(Trixi.rhs_parabolic!, semi, sol, 1000)
+end
+
 @testitem "Parabolic1D: TreeMesh1D: elixir_navierstokes_convergence_walls.jl" setup=[
     Setup,
     Parabolic1D

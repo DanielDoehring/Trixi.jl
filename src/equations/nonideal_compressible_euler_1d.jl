@@ -112,6 +112,29 @@ varnames(::typeof(cons2thermo), ::NonIdealCompressibleEulerEquations1D) = ("V",
 end
 
 """
+    boundary_condition_slip_wall(u_inner, orientation, direction, x, t,
+                                 surface_flux_function,
+                                 equations::NonIdealCompressibleEulerEquations1D)
+
+Determine the boundary numerical surface flux for a slip wall condition.
+Imposes a zero normal velocity at the wall, i.e., only the pressure contributes
+to the flux.
+
+Should be used together with [`TreeMesh`](@ref).
+"""
+@inline function boundary_condition_slip_wall(u_inner, orientation,
+                                              direction, x, t,
+                                              surface_flux_function,
+                                              equations::NonIdealCompressibleEulerEquations1D)
+    p = pressure(u_inner, equations)
+
+    # For the slip wall we directly set the flux as the normal velocity is zero.
+    # The momentum flux p is the same at both ends of the domain since the flux
+    # on the `TreeMesh` is computed with respect to the positive x-direction.
+    return SVector(zero(p), p, zero(p))
+end
+
+"""
     flux_terashima_etal(u_ll, u_rr, orientation::Int,
                         equations::NonIdealCompressibleEulerEquations1D)
 

@@ -993,6 +993,91 @@ end
     end
 end
 
+@testitem "Type stability: Compressible Navier Stokes Diffusion NonIdeal" setup=[
+    Setup,
+    TypeStability
+] tags=[:misc_part1] begin
+    for RealT in (Float32, Float64)
+        R_specific = convert(RealT, 287.0509010514002)
+        temperature_bounds = convert.(RealT, SVector(200.0, 1000.0, 6000.0))
+        a = convert.(RealT, Trixi.coefficients_air_9polyfit(temperature_bounds))
+        p_ref = convert(RealT, 100000.0)
+        T_ref = convert(RealT, 298.15)
+        eos = ThermallyPerfectGas9PolyFit(R_specific, temperature_bounds, a, p_ref, T_ref)
+
+        function mu_sutherland(u, equations)
+            RealT_local = eltype(u)
+            T = last(Trixi.convert_transformed_to_velocity_temperature(u, equations))
+            # Do not reuse the name `T_ref` of the enclosing scope to avoid boxing it
+            T_sutherland = convert(RealT_local, 273.15)
+            C = convert(RealT_local, 110.4)
+            return convert(RealT_local, 1.716e-5) * (T_sutherland + C) / (T + C) *
+                   (T / T_sutherland)^convert(RealT_local, 1.5)
+        end
+
+        x = SVector(zero(RealT))
+        t = zero(RealT)
+        T_wall = convert(RealT, 1000)
+        velocity_bc = NoSlip((x, t, equations) -> zero(eltype(x)))
+        heat_bc = Isothermal((x, t, equations) -> T_wall)
+        boundary_condition = BoundaryConditionNavierStokesWall(velocity_bc, heat_bc)
+
+        for (euler, NavierStokes, prim_vars) in ((NonIdealCompressibleEulerEquations1D(eos),
+                                                  CompressibleNavierStokesDiffusion1D,
+                                                  SVector(R_specific * 1500 / 101325,
+                                                          10, 1500)),
+                                                 (NonIdealCompressibleEulerEquations2D(eos),
+                                                  CompressibleNavierStokesDiffusion2D,
+                                                  SVector(R_specific * 1500 / 101325,
+                                                          10, -5, 1500))),
+            gradient_variables in (GradientVariablesPrimitive(), GradientVariablesEntropy()),
+            mu in (convert(RealT, 1.8e-5), mu_sutherland),
+            Prandtl in (convert(RealT, 0.72), PrandtlNumberEucken())
+
+            equations_parabolic = @inferred NavierStokes(euler; mu, Prandtl,
+                                                         gradient_variables)
+            @test typeof(equations_parabolic.R) == RealT
+
+            u = thermo2cons(convert.(RealT, prim_vars), euler)
+            u_transformed = @inferred Trixi.gradient_variable_transformation(equations_parabolic)(u,
+                                                                                                  equations_parabolic)
+            @test eltype(u_transformed) == RealT
+            gradient = convert.(RealT, 0.1) * one.(u)
+            gradients = ntuple(_ -> gradient, ndims(euler))
+
+            for orientation in 1:ndims(euler)
+                @test eltype(@inferred flux(u_transformed, gradients, orientation,
+                                            equations_parabolic)) == RealT
+            end
+            @test typeof(@inferred Trixi.temperature(u, equations_parabolic)) == RealT
+            @test typeof(@inferred Trixi.max_diffusivity(u, equations_parabolic)) ==
+                  RealT
+            @test typeof(@inferred Trixi.prandtl_number(u_transformed,
+                                                        equations_parabolic)) == RealT
+            @test typeof(@inferred Trixi.thermal_conductivity_over_viscosity(u_transformed,
+                                                                             equations_parabolic)) ==
+                  RealT
+            @test eltype(@inferred cons2prim(u, equations_parabolic)) == RealT
+            @test eltype(@inferred cons2entropy(u, equations_parabolic)) == RealT
+
+            if ndims(euler) == 1
+                for direction in 1:2,
+                    operator in (Trixi.Gradient(), Trixi.Divergence())
+
+                    @test eltype(@inferred boundary_condition(gradient, u_transformed, 1,
+                                                              direction, x, t, operator,
+                                                              equations_parabolic)) ==
+                          RealT
+                end
+            end
+
+            adapted = @inferred Trixi.trixi_adapt(Array, Float32, equations_parabolic)
+            @test typeof(adapted.R) == Float32
+            @test adapted.equations_hyperbolic.equation_of_state.R_specific isa Float32
+        end
+    end
+end
+
 @testitem "Type stability: Compressible Navier Stokes Diffusion 2D" setup=[
     Setup,
     TypeStability

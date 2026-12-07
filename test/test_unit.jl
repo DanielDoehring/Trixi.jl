@@ -1319,6 +1319,146 @@ end
     end
 end
 
+@testitem "Unit: Navier-Stokes with non-ideal equations of state" setup=[Setup, UnitTests] tags=[:misc_part1] begin
+    function mu_sutherland(u, equations)
+        T = last(Trixi.convert_transformed_to_velocity_temperature(u, equations))
+        return 1.716e-5 * (273.15 + 110.4) / (T + 110.4) * (T / 273.15)^1.5
+    end
+
+    # The `NonIdealCompressibleEulerEquations` with an `IdealGas` equation of state must
+    # reproduce the viscous fluxes and parabolic time step restrictions of the
+    # `CompressibleEulerEquations` with the same gas constant `R`.
+    gamma, R = 1.4, 287.0
+    test_cases = ((CompressibleEulerEquations1D(gamma),
+                   NonIdealCompressibleEulerEquations1D(IdealGas(gamma, R)),
+                   CompressibleNavierStokesDiffusion1D,
+                   SVector(1.2, 30.0, 1.0e5), SVector(0.1, -5.0, 2.0e4)),
+                  (CompressibleEulerEquations2D(gamma),
+                   NonIdealCompressibleEulerEquations2D(IdealGas(gamma, R)),
+                   CompressibleNavierStokesDiffusion2D,
+                   SVector(1.2, 30.0, -20.0, 1.0e5), SVector(0.1, -5.0, 3.0, 2.0e4)))
+
+    for (euler, euler_nonideal, NavierStokes, prim_vars, prim_direction) in test_cases,
+        gradient_variables in (GradientVariablesPrimitive(), GradientVariablesEntropy()),
+        mu in (1.8e-5, mu_sutherland),
+        Prandtl in (0.72, PrandtlNumberEucken())
+
+        equations_ideal = NavierStokes(euler; mu, Prandtl, R, gradient_variables)
+        equations_nonideal = NavierStokes(euler_nonideal; mu, Prandtl,
+                                          gradient_variables)
+        @test equations_nonideal.R == 1
+
+        # Fluxes for the gradients of the transformed variables along the same path in
+        # the conservative variables. Note that the entropy variables of both equations
+        # differ by the factor `R`.
+        fluxes = map((equations_ideal, equations_nonideal)) do equations
+            transformation = Trixi.gradient_variable_transformation(equations)
+            function w(s)
+                transformation(prim2cons(prim_vars + s * prim_direction, euler),
+                               equations)
+            end
+            u_transformed = w(0.0)
+            gradient = ForwardDiff.derivative(w, 0.0)
+            gradients = ntuple(i -> i * gradient, ndims(euler))
+            return [flux(u_transformed, gradients, orientation, equations)
+                    for orientation in 1:ndims(euler)]
+        end
+        @test all(fluxes[1] .≈ fluxes[2])
+
+        u = prim2cons(prim_vars, euler)
+        @test Trixi.temperature(u, equations_nonideal) ≈
+              Trixi.temperature(u, equations_ideal)
+        @test Trixi.max_diffusivity(u, equations_nonideal) ≈
+              Trixi.max_diffusivity(u, equations_ideal)
+    end
+
+    # For a constant heat capacity, the Eucken relation yields Pr = 4 gamma / (9 gamma - 5)
+    euler = NonIdealCompressibleEulerEquations1D(IdealGas(gamma, R))
+    equations = CompressibleNavierStokesDiffusion1D(euler; mu = 1.8e-5, Prandtl = 0.72)
+    u = thermo2cons(SVector(0.8, 10.0, 400.0), euler)
+    u_transformed = Trixi.cons2prim_temperature(u, equations)
+    @test PrandtlNumberEucken(factor_internal = 1)(u_transformed, equations) ≈
+          4 * gamma / (9 * gamma - 5)
+
+    # Thermally perfect gas: kappa = c_p(T) mu / Pr with the modified Eucken relation
+    # kappa = mu (15/4 R + 1.32 (c_p(T) - 5/2 R))
+    eos = ThermallyPerfectGas9PolyFit()
+    R_specific = eos.R_specific
+    for (euler, NavierStokes, orientations) in ((NonIdealCompressibleEulerEquations1D(eos),
+                                                 CompressibleNavierStokesDiffusion1D,
+                                                 1),
+                                                (NonIdealCompressibleEulerEquations2D(eos),
+                                                 CompressibleNavierStokesDiffusion2D,
+                                                 1:2)),
+        gradient_variables in (GradientVariablesPrimitive(), GradientVariablesEntropy())
+
+        equations = NavierStokes(euler; mu = mu_sutherland,
+                                 Prandtl = PrandtlNumberEucken(), gradient_variables)
+        for T in (300.0, 1500.0, 3000.0)
+            V = R_specific * T / 101325.0
+            if ndims(euler) == 1
+                u = thermo2cons(SVector(V, 10.0, T), euler)
+            else
+                u = thermo2cons(SVector(V, 10.0, -5.0, T), euler)
+            end
+            @test Trixi.temperature(u, equations) ≈ T
+            u_transformed = Trixi.gradient_variable_transformation(equations)(u,
+                                                                              equations)
+            mu = mu_sutherland(u_transformed, equations)
+            c_p = Trixi.heat_capacity_constant_pressure(T, eos)
+            kappa = mu * (15 * R_specific / 4 + 1.32 * (c_p - 5 * R_specific / 2))
+            @test Trixi.prandtl_number(u_transformed, equations) ≈ c_p * mu / kappa
+            @test Trixi.thermal_conductivity_over_viscosity(u_transformed, equations) ≈
+                  kappa / mu
+
+            # The heat flux is kappa * dT/dx for a pure temperature gradient
+            dTdx = 1.0e3
+            gradient_prim = setindex(zero(u), dTdx, length(u))
+            if gradient_variables isa GradientVariablesPrimitive
+                gradient = gradient_prim
+            else
+                # The entropy variables w satisfy dw_last = dT / T^2
+                gradient = ForwardDiff.derivative(s -> cons2entropy(thermo2cons(Trixi.cons2thermo(u,
+                                                                                                  euler) +
+                                                                                s *
+                                                                                setindex(zero(u),
+                                                                                         dTdx,
+                                                                                         length(u)),
+                                                                                euler),
+                                                                    euler), 0.0)
+            end
+            for orientation in orientations
+                gradients = ntuple(i -> i == orientation ? gradient : zero(gradient),
+                                   ndims(euler))
+                @test last(flux(u_transformed, gradients, orientation, equations)) ≈
+                      kappa * dTdx
+            end
+
+            # Parabolic time step restriction with gamma(T) = c_p(T) / c_v(T)
+            gamma_T = c_p / (c_p - R_specific)
+            @test Trixi.max_diffusivity(u, equations) ≈
+                  mu / u[1] * max(4 / 3, gamma_T * kappa / (c_p * mu))
+        end
+
+        # Conversion of the real type
+        equations_float32 = similar(equations, Float32)
+        @test equations_float32.R isa Float32
+        @test equations_float32.equations_hyperbolic.equation_of_state.R_specific isa
+              Float32
+        @test equations_float32.Pr isa PrandtlNumberEucken
+        @test similar(NavierStokes(euler; mu = 1.8e-5, Prandtl = 0.72),
+                      Float32).Pr isa Float32
+    end
+
+    # Only equations of state obeying the ideal gas law are supported
+    @test_throws ArgumentError CompressibleNavierStokesDiffusion1D(NonIdealCompressibleEulerEquations1D(VanDerWaals());
+                                                                   mu = 1.0e-5,
+                                                                   Prandtl = 0.72)
+    @test_throws ArgumentError CompressibleNavierStokesDiffusion2D(NonIdealCompressibleEulerEquations2D(VanDerWaals());
+                                                                   mu = 1.0e-5,
+                                                                   Prandtl = 0.72)
+end
+
 @testitem "Unit: LaplaceDiffusionEntropyVariables apply_jacobian_entropy2cons" setup=[
     Setup,
     UnitTests
