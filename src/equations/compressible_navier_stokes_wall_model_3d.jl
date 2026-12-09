@@ -20,50 +20,39 @@
                                    operator_type, equations)
 end
 
-# Density and velocity from the transformed variables, see `gradient_variable_transformation`
-@inline function density_velocity_wall_model(u_transformed,
-                                             equations::CompressibleNavierStokesDiffusion3D{GradientVariablesPrimitive})
-    rho, v1, v2, v3, _ = u_transformed
-    return rho, v1, v2, v3
+# Density from the transformed variables, see `gradient_variable_transformation`
+@inline function density_wall_model(u_transformed,
+                                    equations::CompressibleNavierStokesDiffusion3D{GradientVariablesPrimitive})
+    return u_transformed[1]
 end
 
-@inline function density_velocity_wall_model(w,
-                                             equations::CompressibleNavierStokesDiffusion3D{GradientVariablesEntropy})
-    rho = entropy2cons(w, equations)[1]
-    v1, v2, v3, _ = entropy2velocity_temperature(w, equations)
-    return rho, v1, v2, v3
+@inline function density_wall_model(w,
+                                    equations::CompressibleNavierStokesDiffusion3D{GradientVariablesEntropy})
+    return entropy2cons(w, equations)[1]
 end
 
 # Normal parabolic flux of the wall model at the wall node `x` with the outward-pointing
 # `normal_direction`, which need not be a unit vector. `u_input` are the transformed
 # variables at the input point with the distance `wall_distance` from the wall.
+# The closure of the wall model only enters via `wall_shear_stress`.
 @inline function boundary_flux_wall_model(flux_inner, u_input, wall_distance,
                                           normal_direction::AbstractVector, x, t,
                                           boundary_condition::BoundaryConditionNavierStokesWall{<:WallModel,
                                                                                                 <:Adiabatic},
                                           equations::CompressibleNavierStokesDiffusion3D)
-    rho, v1, v2, v3 = density_velocity_wall_model(u_input, equations)
-
-    norm_ = norm(normal_direction)
-    normal_1 = normal_direction[1] / norm_
-    normal_2 = normal_direction[2] / norm_
-    normal_3 = normal_direction[3] / norm_
-
     # Velocity parallel to the wall at the input point
-    v_normal = v1 * normal_1 + v2 * normal_2 + v3 * normal_3
-    v1_parallel = v1 - v_normal * normal_1
-    v2_parallel = v2 - v_normal * normal_2
-    v3_parallel = v3 - v_normal * normal_3
+    v1, v2, v3, _ = convert_transformed_to_velocity_temperature(u_input, equations)
+    v1_parallel, v2_parallel, v3_parallel = velocity_tangential(normal_direction,
+                                                                v1, v2, v3)
     v_parallel = sqrt(v1_parallel^2 + v2_parallel^2 + v3_parallel^2)
 
-    # Wall shear stress from the law of the wall
+    # Magnitude of the wall shear stress from the closure of the wall model
     (; law) = boundary_condition.boundary_condition_velocity
-    nu = dynamic_viscosity(u_input, equations) / rho
-    u_tau = friction_velocity(v_parallel, wall_distance, nu, law)
-    tau_wall = rho * u_tau^2
+    tau_wall = wall_shear_stress(u_input, v_parallel, wall_distance, law, equations)
 
     # The wall shear stress acts against the velocity parallel to the wall. Like
     # `flux_inner`, the flux is scaled by `norm(normal_direction)`.
+    norm_ = norm(normal_direction)
     factor = v_parallel > 0 ? -tau_wall * norm_ / v_parallel : zero(tau_wall)
 
     # As for `Slip`, the normal viscous stress is taken from the interior, since the normal

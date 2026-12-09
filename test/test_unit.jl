@@ -1661,11 +1661,13 @@ end
 ] tags=[:misc_part1] begin
     using LinearAlgebra: eigvals
     using Trixi: velocity_plus, velocity_plus_derivative, friction_velocity,
+                 wall_shear_stress, cons2prim_temperature,
                  boundary_flux_wall_model, opposite_direction, index_to_start_step_3d,
                  element_node_indices_3d, surface_node_indices_3d,
                  input_first_element_3d
 
     law = LawOfTheWallReichardt()
+    @test law isa Trixi.AbstractLawOfTheWall
     @test law.kappa == 0.38
     @test law.C == 4.1
     @test LawOfTheWallReichardt(kappa = 0.41f0, C = 5) isa LawOfTheWallReichardt{Float32}
@@ -1743,6 +1745,8 @@ end
         # `Slip`, the normal viscous stress, i.e., the component of the momentum flux
         # `flux_inner[2:4]` normal to the wall, is taken from the interior.
         tau_wall = rho * friction_velocity(sqrt(2), wall_distance, mu / rho, law)^2
+        @test wall_shear_stress(w, sqrt(2), wall_distance, law, equations_parabolic) ≈
+              tau_wall
         traction_normal = (0.2 * 0.6 + 0.3 * 0.8) * SVector(0.0, 0.6, 0.8)
         traction_wall = -5 * tau_wall / sqrt(2) * SVector(1.0, 0.8, -0.6)
         @test boundary_flux_wall_model(flux_inner, w, wall_distance, normal_direction,
@@ -1765,6 +1769,31 @@ end
                        boundary_condition_slip(flux_inner, w, normal_direction, x, t,
                                                Trixi.Divergence(), equations_parabolic),
                        atol = 1.0e-14)
+    end
+
+    # Other closures of the wall model only need to implement `wall_shear_stress`, e.g.,
+    # a linear friction law with the wall shear stress `coefficient * velocity_parallel`
+    struct LinearFrictionLaw
+        coefficient::Float64
+    end
+    function Trixi.wall_shear_stress(u_input, velocity_parallel, wall_distance,
+                                     law::LinearFrictionLaw, equations)
+        return law.coefficient * velocity_parallel
+    end
+    let equations_parabolic = CompressibleNavierStokesDiffusion3D(equations, mu = mu,
+                                                                  Prandtl = 0.72)
+        boundary_condition = BoundaryConditionNavierStokesWall(WallModel(LinearFrictionLaw(0.7)),
+                                                               heat_bc)
+        # The velocity (1, 2, 1) has the component (1, 0.8, -0.6) parallel to the wall
+        # with the magnitude sqrt(2), i.e., the wall shear stress is 0.7 * sqrt(2)
+        w = cons2prim_temperature(prim2cons(SVector(rho, 1.0, 2.0, 1.0, 3.0), equations),
+                                  equations_parabolic)
+        traction_normal = (0.2 * 0.6 + 0.3 * 0.8) * SVector(0.0, 0.6, 0.8)
+        traction_wall = -5 * 0.7 * SVector(1.0, 0.8, -0.6)
+        @test boundary_flux_wall_model(flux_inner, w, wall_distance, normal_direction,
+                                       x, t, boundary_condition, equations_parabolic) ≈
+              SVector(flux_inner[1], (traction_normal + traction_wall)...,
+                      5 * normal_heat_flux)
     end
 
     # The parabolic operator with wall model walls is stable, i.e., the eigenvalues of

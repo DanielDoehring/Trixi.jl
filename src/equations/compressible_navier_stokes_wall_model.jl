@@ -5,16 +5,29 @@
 @muladd begin
 #! format: noindent
 
+@doc raw"""
+    AbstractLawOfTheWall
+
+Abstract supertype of the laws of the wall that can be used as the `law` of the
+[`WallModel`](@ref), e.g., [`LawOfTheWallReichardt`](@ref). A law of the wall describes
+the velocity ``u^+ = u_\parallel / u_\tau`` parallel to the wall as a function of the wall
+distance ``y^+ = y u_\tau / \nu``, both in wall units, i.e., scaled with the friction
+velocity ``u_\tau`` and the kinematic viscosity ``\nu``. A subtype `law` must implement
+`velocity_plus(y_plus, law)` and its derivative `velocity_plus_derivative(y_plus, law)`.
+The wall shear stress then follows from [`Trixi.friction_velocity`](@ref), see
+[`Trixi.wall_shear_stress`](@ref).
+"""
+abstract type AbstractLawOfTheWall end
+
 """
     friction_velocity(velocity_parallel, wall_distance, kinematic_viscosity, law)
 
 Compute the friction velocity ``u_\\tau`` from the law of the wall `law`, e.g.,
 [`LawOfTheWallReichardt`](@ref), for the velocity `velocity_parallel` parallel to the wall
-at the distance `wall_distance` from the wall. The `law` must implement
-`velocity_plus(y_plus, law)` and its derivative `velocity_plus_derivative(y_plus, law)`.
+at the distance `wall_distance` from the wall, see [`Trixi.AbstractLawOfTheWall`](@ref).
 """
 @inline function friction_velocity(velocity_parallel, wall_distance,
-                                   kinematic_viscosity, law)
+                                   kinematic_viscosity, law::AbstractLawOfTheWall)
     # The law of the wall `u⁺ = u⁺(y⁺)` with `u⁺ = u_parallel / u_tau` and
     # `y⁺ = y * u_tau / nu` implies `y⁺ * u⁺(y⁺) = u_parallel * y / nu`, which is
     # solved for `y⁺` by Newton's method.
@@ -42,6 +55,31 @@ at the distance `wall_distance` from the wall. The `law` must implement
 end
 
 @doc raw"""
+    wall_shear_stress(u_input, velocity_parallel, wall_distance, law, equations)
+
+Magnitude of the wall shear stress ``\tau_w`` of the [`WallModel`](@ref) with the closure
+`law`. Here, `u_input` are the transformed variables (see
+[`gradient_variable_transformation`](@ref)) at an input point of the wall model with the
+distance `wall_distance` from the wall, and `velocity_parallel` is the magnitude of the
+velocity parallel to the wall at this input point. The wall shear stress acts against
+this velocity.
+
+For a law of the wall `law::AbstractLawOfTheWall` (see
+[`Trixi.AbstractLawOfTheWall`](@ref)), the wall shear stress is ``\tau_w = \rho u_\tau^2``
+with the friction velocity ``u_\tau`` computed by [`Trixi.friction_velocity`](@ref) from
+the density ``\rho`` and the kinematic viscosity ``\nu = \mu / \rho`` at the input point.
+Other closures can be used in the `WallModel` by implementing this function for a new
+type of `law`.
+"""
+@inline function wall_shear_stress(u_input, velocity_parallel, wall_distance,
+                                   law::AbstractLawOfTheWall, equations)
+    rho = density_wall_model(u_input, equations)
+    nu = dynamic_viscosity(u_input, equations) / rho
+    u_tau = friction_velocity(velocity_parallel, wall_distance, nu, law)
+    return rho * u_tau^2
+end
+
+@doc raw"""
     WallModel(law = LawOfTheWallReichardt(); input_element = 2)
 
 Wall-stress model for wall-modeled large eddy simulations following
@@ -62,9 +100,13 @@ slip wall (see [`Slip`](@ref)) and the wall shear stress ``\tau_w`` is prescribe
 parabolic flux. As for `Slip`, the normal velocity vanishes at the wall (weakly) and the
 normal viscous stress is taken from the interior.
 The wall shear stress acts against the velocity ``u_\parallel`` parallel to the wall at an input
-point with distance ``y`` from the wall. The friction velocity ``u_\tau = \sqrt{\tau_w / \rho}``
-is computed from `law` by solving ``u_\parallel / u_\tau = u^+(y u_\tau / \nu)``, where the
+point with distance ``y`` from the wall. Its magnitude is computed by the closure `law` from
+the solution at the input point, see [`Trixi.wall_shear_stress`](@ref).
+For a law of the wall (see [`Trixi.AbstractLawOfTheWall`](@ref)) such as the default
+[`LawOfTheWallReichardt`](@ref), the friction velocity ``u_\tau = \sqrt{\tau_w / \rho}``
+is computed by solving ``u_\parallel / u_\tau = u^+(y u_\tau / \nu)``, where the
 density ``\rho`` and the kinematic viscosity ``\nu`` are evaluated at the input point.
+Other closures can be used by implementing [`Trixi.wall_shear_stress`](@ref) for them.
 The wall model is evaluated at each node and stage without averaging in space or time.
 
 The input points are the nodes of the face of the wall-adjacent element opposite to the

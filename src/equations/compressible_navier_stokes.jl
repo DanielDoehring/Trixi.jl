@@ -81,10 +81,10 @@ the boundary layer is neglected.
 
 The wall-stress model [`WallModel`](@ref) for wall-modeled large eddy simulations is
 a `Slip` wall with a modeled wall shear stress: The gradients are computed as for `Slip`,
-but instead of a vanishing wall shear stress, the wall shear stress computed from a law of
-the wall, e.g., [`LawOfTheWallReichardt`](@ref), is prescribed in the divergence of the
-parabolic fluxes. In contrast, [`NoSlip`](@ref) walls require resolving the steep
-velocity gradients in the boundary layer.
+but instead of a vanishing wall shear stress, the wall shear stress computed by a closure
+such as a law of the wall, e.g., [`LawOfTheWallReichardt`](@ref), is prescribed in the
+divergence of the parabolic fluxes. In contrast, [`NoSlip`](@ref) walls require resolving
+the steep velocity gradients in the boundary layer.
 
 Note that in 1D this degenerates to the [`NoSlip`](@ref) boundary condition with zero
 velocity, which must be used instead.
@@ -193,7 +193,8 @@ include("compressible_navier_stokes_1d.jl")
 include("compressible_navier_stokes_2d.jl")
 include("compressible_navier_stokes_3d.jl")
 
-# Wall-stress model for wall-modeled large eddy simulations
-include("law_of_the_wall_reichardt.jl")
+# Wall-stress model for wall-modeled large eddy simulations with exchangeable closures
+# for the wall shear stress, e.g., laws of the wall
 include("compressible_navier_stokes_wall_model.jl")
+include("law_of_the_wall_reichardt.jl")
 include("compressible_navier_stokes_wall_model_3d.jl")

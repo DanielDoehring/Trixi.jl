@@ -30,7 +30,7 @@ Reference for the law of the wall:
   Vollständige Darstellung der turbulenten Geschwindigkeitsverteilung in glatten Leitungen
   [DOI: 10.1002/zamm.19510310704](https://doi.org/10.1002/zamm.19510310704)
 """
-struct LawOfTheWallReichardt{RealT <: Real}
+struct LawOfTheWallReichardt{RealT <: Real} <: AbstractLawOfTheWall
     kappa::RealT # von Kármán constant
     C::RealT # additive constant of the logarithmic law
 end

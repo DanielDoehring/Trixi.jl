@@ -1269,6 +1269,9 @@ end
             w_wall_model = Trixi.gradient_variable_transformation(equations_parabolic)(u_wall_model,
                                                                                        equations_parabolic)
             normal_wall_model = SVector(RealT(3), RealT(4), RealT(12))
+            @test typeof(@inferred Trixi.wall_shear_stress(w_wall_model, RealT(2),
+                                                           RealT(0.1), law_of_the_wall,
+                                                           equations_parabolic)) == RealT
             @test eltype(@inferred boundary_condition_wall_model(flux_inner, w_wall_model,
                                                                  normal_wall_model,
                                                                  x, t, operator_gradient,
