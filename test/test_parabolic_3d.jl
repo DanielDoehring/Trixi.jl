@@ -1548,7 +1548,11 @@ end
                                             velocity_factor * v2, velocity_factor * v3,
                                             p), equations)
                 wall_distance = abs(shift * normal_direction[2]) / norm(normal_direction)
-                flux_expected = Trixi.boundary_flux_wall_model(zero(SVector{5, Float64}),
+                # After `rhs_parabolic!`, `boundaries.u` holds the parabolic fluxes
+                # dotted with the outward normal direction, see `prolong2boundaries!`
+                flux_inner = Trixi.get_node_vars(boundaries.u, equations_parabolic,
+                                                 solver, i_surface, j_surface, boundary)
+                flux_expected = Trixi.boundary_flux_wall_model(flux_inner,
                                                                transformation(u_input,
                                                                               equations_parabolic),
                                                                wall_distance,
@@ -1599,18 +1603,18 @@ end
                         trees_per_dimension=(4, 4, 2),
                         tspan=(0.0, 0.01),
                         l2=[
-                            0.0016072469911080976,
-                            2.316668037042261,
-                            1.3093913838061795,
-                            2.8189960007565498,
-                            287.2925358154023
+                            0.0016072474770979386,
+                            2.316667622150594,
+                            1.3093917309978322,
+                            2.818994824069462,
+                            287.29263636537485
                         ],
                         linf=[
-                            0.006386003801212681,
-                            12.45867172210335,
-                            6.849992051276621,
-                            13.443498561264356,
-                            1140.4114956011908
+                            0.006385994068663692,
+                            12.458666161893412,
+                            6.849993631483416,
+                            13.443478703956805,
+                            1140.40953310841
                         ])
     # Ensure that we do not have excessive memory allocations
     # (e.g., from type instabilities)

@@ -62,17 +62,21 @@ end
     u_tau = friction_velocity(v_parallel, wall_distance, nu, law)
     tau_wall = rho * u_tau^2
 
-    # The wall shear stress acts against the velocity parallel to the wall and the normal
-    # viscous stress vanishes as for `Slip`. Like `flux_inner`, the flux is scaled by
-    # `norm(normal_direction)`.
+    # The wall shear stress acts against the velocity parallel to the wall. Like
+    # `flux_inner`, the flux is scaled by `norm(normal_direction)`.
     factor = v_parallel > 0 ? -tau_wall * norm_ / v_parallel : zero(tau_wall)
+
+    # As for `Slip`, the normal viscous stress is taken from the interior, since the normal
+    # velocity is already imposed in the `Gradient` stage, see `traction_normal`.
+    tau_n1, tau_n2, tau_n3 = traction_normal(flux_inner, normal_direction, equations)
 
     # The wall is at rest, so the normal energy flux is the normal heat flux.
     (; boundary_value_normal_flux_function) = boundary_condition.boundary_condition_heat_flux
     normal_heat_flux = boundary_value_normal_flux_function(x, t, equations) * norm_
 
-    return SVector(flux_inner[1], factor * v1_parallel, factor * v2_parallel,
-                   factor * v3_parallel, normal_heat_flux)
+    return SVector(flux_inner[1], tau_n1 + factor * v1_parallel,
+                   tau_n2 + factor * v2_parallel, tau_n3 + factor * v3_parallel,
+                   normal_heat_flux)
 end
 
 # The input points of `WallModel` are the nodes of the face of the wall element opposite to

@@ -59,7 +59,9 @@ boundary_condition = BoundaryConditionNavierStokesWall(WallModel(),
 
 Instead of resolving the steep velocity gradients at the wall, the wall is treated as a
 slip wall (see [`Slip`](@ref)) and the wall shear stress ``\tau_w`` is prescribed via the
-parabolic flux. It acts against the velocity ``u_\parallel`` parallel to the wall at an input
+parabolic flux. As for `Slip`, the normal velocity vanishes at the wall (weakly) and the
+normal viscous stress is taken from the interior.
+The wall shear stress acts against the velocity ``u_\parallel`` parallel to the wall at an input
 point with distance ``y`` from the wall. The friction velocity ``u_\tau = \sqrt{\tau_w / \rho}``
 is computed from `law` by solving ``u_\parallel / u_\tau = u^+(y u_\tau / \nu)``, where the
 density ``\rho`` and the kinematic viscosity ``\nu`` are evaluated at the input point.

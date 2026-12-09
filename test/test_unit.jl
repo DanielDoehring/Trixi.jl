@@ -1659,6 +1659,7 @@ end
     Setup,
     UnitTests
 ] tags=[:misc_part1] begin
+    using LinearAlgebra: eigvals
     using Trixi: velocity_plus, velocity_plus_derivative, friction_velocity,
                  boundary_flux_wall_model, opposite_direction, index_to_start_step_3d,
                  element_node_indices_3d, surface_node_indices_3d,
@@ -1738,23 +1739,69 @@ end
                                                       Trixi.Divergence(),
                                                       equations_parabolic)
 
-        # The wall shear stress acts against the velocity parallel to the wall
+        # The wall shear stress acts against the velocity parallel to the wall. As for
+        # `Slip`, the normal viscous stress, i.e., the component of the momentum flux
+        # `flux_inner[2:4]` normal to the wall, is taken from the interior.
         tau_wall = rho * friction_velocity(sqrt(2), wall_distance, mu / rho, law)^2
+        traction_normal = (0.2 * 0.6 + 0.3 * 0.8) * SVector(0.0, 0.6, 0.8)
+        traction_wall = -5 * tau_wall / sqrt(2) * SVector(1.0, 0.8, -0.6)
         @test boundary_flux_wall_model(flux_inner, w, wall_distance, normal_direction,
                                        x, t, boundary_condition, equations_parabolic) ≈
-              SVector(flux_inner[1], -5 * tau_wall / sqrt(2),
-                      -5 * 0.8 * tau_wall / sqrt(2), 5 * 0.6 * tau_wall / sqrt(2),
+              SVector(flux_inner[1], (traction_normal + traction_wall)...,
                       5 * normal_heat_flux)
 
-        # No wall shear stress without velocity parallel to the wall
+        # No wall shear stress without velocity parallel to the wall, i.e., the
+        # boundary flux is the one of `Slip`
         w = transformation(prim2cons(SVector(rho, 0.0, 0.6, 0.8, 3.0), equations),
                            equations_parabolic)
-        @test isapprox(boundary_flux_wall_model(flux_inner, w, wall_distance,
-                                                normal_direction, x, t,
-                                                boundary_condition,
-                                                equations_parabolic),
-                       SVector(flux_inner[1], 0, 0, 0, 5 * normal_heat_flux),
+        flux_wall_model = boundary_flux_wall_model(flux_inner, w, wall_distance,
+                                                   normal_direction, x, t,
+                                                   boundary_condition,
+                                                   equations_parabolic)
+        @test isapprox(flux_wall_model,
+                       SVector(flux_inner[1], traction_normal..., 5 * normal_heat_flux),
                        atol = 1.0e-14)
+        @test isapprox(flux_wall_model,
+                       boundary_condition_slip(flux_inner, w, normal_direction, x, t,
+                                               Trixi.Divergence(), equations_parabolic),
+                       atol = 1.0e-14)
+    end
+
+    # The parabolic operator with wall model walls is stable, i.e., the eigenvalues of
+    # its Jacobian (linearized at a uniform flow parallel to the walls) have nonpositive
+    # real parts. A vanishing normal viscous stress at the walls instead of the interior
+    # one yields max(real(eigenvalues)) ≈ 3.0e-9 * maximum(abs, eigenvalues) for this
+    # setup, since the normal velocity is then constrained twice, see `Slip`.
+    let heat_bc = Adiabatic((x, t, equations) -> 0.0)
+        mesh = P4estMesh((2, 2, 1), polydeg = 2, periodicity = (true, false, true),
+                         coordinates_min = (0.0, 0.0, 0.0),
+                         coordinates_max = (1.0, 1.0, 1.0))
+        initial_condition = (x, t, equations) -> prim2cons(SVector(1.0, 0.3, 0.0, -0.2,
+                                                                   1.0), equations)
+        solver = DGSEM(polydeg = 2, surface_flux = flux_lax_friedrichs)
+        boundary_conditions = (; y_neg = boundary_condition_slip_wall,
+                               y_pos = boundary_condition_slip_wall)
+        for gradient_variables in (GradientVariablesPrimitive(),
+                                   GradientVariablesEntropy()),
+            input_element in (1, 2)
+
+            equations_parabolic = CompressibleNavierStokesDiffusion3D(equations,
+                                                                      mu = 1.0,
+                                                                      Prandtl = 0.72,
+                                                                      gradient_variables = gradient_variables)
+            boundary_condition = BoundaryConditionNavierStokesWall(WallModel(input_element = input_element),
+                                                                   heat_bc)
+            boundary_conditions_parabolic = (; y_neg = boundary_condition,
+                                             y_pos = boundary_condition)
+            semi = SemidiscretizationHyperbolicParabolic(mesh,
+                                                         (equations,
+                                                          equations_parabolic),
+                                                         initial_condition, solver;
+                                                         boundary_conditions = (boundary_conditions,
+                                                                                boundary_conditions_parabolic))
+            eigenvalues = eigvals(jacobian_ad_forward_parabolic(semi))
+            @test maximum(real, eigenvalues) < 1.0e-10 * maximum(abs, eigenvalues)
+        end
     end
 
     # Node indices of the faces of elements of the `P4estMesh{3}`
