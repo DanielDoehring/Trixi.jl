@@ -40,6 +40,18 @@ for human readability.
 - `ParabolicFormulationLocalDG` is now supported for `DGMulti` solvers, i.e., the
   alternating one-sided LDG fluxes for the gradient and the divergence are available
   on `DGMultiMesh` ([#3324]).
+- Experimental support for continuous Galerkin spectral element methods via the new
+  solver `CGSEM`, which reuses the DGSEM kernels and assembles the element-local
+  residuals at shared nodes. It supports conforming `P4estMesh`es in 2D with the weak
+  form, flux differencing, pure LGL finite volume, and Hennemann-Gassner shock-capturing
+  volume integrals, weakly imposed boundary conditions, source terms, and parabolic
+  terms of a `SemidiscretizationHyperbolicParabolic` (with element-local gradients), see
+  `examples/p4est_2d_cgsem/` ([#3469], [#3470]).
+- The experimental solver `CGSEM` now supports equations with nonconservative terms,
+  e.g., the ideal GLM-MHD equations together with the `GlmSpeedCallback` ([#3514]).
+- The experimental solver `CGSEM` now supports auxiliary variables of the hyperbolic
+  terms, passed via the keyword argument `aux_field` of `SemidiscretizationHyperbolic`
+  ([#3516]).
 - The new velocity boundary condition `WallModel` for `BoundaryConditionNavierStokesWall`
   is an experimental wall-stress model for wall-modeled large eddy simulations following
   Frère et al. (2017). It prescribes the wall shear stress computed from a law of the
@@ -78,6 +90,13 @@ for human readability.
   it previously only checked whether the time step is `NaN`. Results of error-based
   adaptive time stepping without MPI change at round-off level and should be faster
   with multiple threads and default settings ([#3510]).
+- The parabolic velocity boundary condition `Slip` of `BoundaryConditionNavierStokesWall`
+  was unstable with a growth rate proportional to the viscosity, since it constrained the
+  normal velocity twice. Now, the velocity at the wall in the computation of the
+  gradients is the interior velocity without its normal component (instead of the
+  interior velocity mirrored at the wall), and the normal viscous stress is taken from the
+  interior in the divergence of the parabolic fluxes (instead of vanishing). Results of
+  simulations with `Slip` walls change.
 
 #### Deprecated
 

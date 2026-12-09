@@ -65,12 +65,13 @@ a function to be supplied.
 The fluid may slip along the wall, but must not flow through it. Thus, the wall exerts
 no shear stress on the fluid:
 - In the computation of the gradients, the velocity at the wall is the interior velocity
-  mirrored at the wall, i.e., its normal component is reversed and its tangential component
-  is kept. Thus, the normal velocity vanishes at the wall (weakly) and the tangential
-  velocity is not altered.
-- In the divergence of the parabolic fluxes, the normal viscous stresses, i.e., the momentum
-  components of the parabolic flux normal to the wall, are set to zero. Thus, the normal
-  energy flux is the normal heat flux prescribed by [`Adiabatic`](@ref).
+  without its normal component (which coincides with the average of the interior velocity
+  and the interior velocity mirrored at the wall). Thus, the normal velocity vanishes at
+  the wall (weakly) and the tangential velocity is not altered.
+- In the divergence of the parabolic fluxes, the tangential viscous stresses at the wall
+  are set to zero, while the normal viscous stress is taken from the interior as for
+  a prescribed (normal) velocity. Thus, the viscous stresses do no work at the wall and the
+  normal energy flux is the normal heat flux prescribed by [`Adiabatic`](@ref).
 
 For the hyperbolic part, use the corresponding inviscid boundary condition
 [`boundary_condition_slip_wall`](@ref), which permits only tangential velocities.
@@ -90,7 +91,7 @@ velocity, which must be used instead.
 
 !!! note
     Currently, this (velocity) boundary condition is only implemented for
-    [`P4estMesh`](@ref)es and [`DGMultiMesh`](@ref)es in 2D and 3D.
+    [`P4estMesh`](@ref).
 """
 struct Slip end
 
