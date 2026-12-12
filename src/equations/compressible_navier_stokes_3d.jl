@@ -531,8 +531,8 @@ end
                                                                                       operator_type::Divergence,
                                                                                       equations::CompressibleNavierStokesDiffusion3D)
     # `flux_inner` is the parabolic flux dotted with `normal`, which need not be a
-    # unit vector (it includes the surface scaling on curvilinear meshes). Thus, the
-    # prescribed normal heat flux must be scaled by `norm(normal)` as well.
+    # unit vector (it includes the surface scaling on curvilinear meshes).
+    # Thus, the prescribed normal heat flux must be scaled by `norm(normal)` as well.
     (; boundary_value_normal_flux_function) = boundary_condition.boundary_condition_heat_flux
     normal_heat_flux = boundary_value_normal_flux_function(x, t, equations) *
                        norm(normal)
@@ -616,17 +616,12 @@ end
     return SVector(w_inner[1], -v1 * w5, -v2 * w5, -v3 * w5, w5)
 end
 
-# Velocity at a `Slip` wall in the `Gradient` stage: The interior velocity without its
-# component in the direction of `normal_direction`, i.e., the normal velocity vanishes at
-# the wall while the tangential velocity is not altered.
-# The value returned by a parabolic boundary condition is used directly as the boundary
-# value in the `Gradient` stage, independent of the parabolic scheme (e.g., BR1 or LDG);
-# the interface flux `flux_parabolic` is not applied at boundaries.
-# Thus, this is the wall value itself, not an exterior state.
-# It coincides with the average of the interior velocity and the velocity mirrored at the wall,
-# but no averaging takes place.
-# The normal velocity must only be imposed here and not additionally in the `Divergence` stage,
-# see `traction_normal`.
+# Velocity at a `Slip` wall in the `Gradient` stage:
+# The interior velocity without its component in the direction of `normal_direction`.
+# Parabolic boundary conditions return
+#   a) numerical trace (`Gradient` stage) or
+#   b) numerical flux (`Divergence` stage),
+# not an exterior state.
 @inline function velocity_tangential(normal_direction::AbstractVector, v1, v2, v3)
     normal = normal_direction / norm(normal_direction)
     v_normal = v1 * normal[1] + v2 * normal[2] + v3 * normal[3]
@@ -640,10 +635,10 @@ end
 @inline function traction_normal(flux_inner, normal_direction::AbstractVector,
                                  equations::CompressibleNavierStokesDiffusion3D)
     normal = normal_direction / norm(normal_direction)
-    tau_nn = flux_inner[2] * normal[1] + flux_inner[3] * normal[2] +
-             flux_inner[4] * normal[3]
+    tau_n = flux_inner[2] * normal[1] + flux_inner[3] * normal[2] +
+            flux_inner[4] * normal[3]
 
-    return tau_nn * normal[1], tau_nn * normal[2], tau_nn * normal[3]
+    return tau_n * normal[1], tau_n * normal[2], tau_n * normal[3]
 end
 
 # Note: This should be used with `boundary_condition_slip_wall` for the hyperbolic (Euler) part.
@@ -671,22 +666,15 @@ end
                                                                                       operator_type::Divergence,
                                                                                       equations::CompressibleNavierStokesDiffusion3D)
     # `flux_inner` is the parabolic flux dotted with `normal`, which need not be a
-    # unit vector (it includes the surface scaling on curvilinear meshes). Thus, the
-    # prescribed normal heat flux must be scaled by `norm(normal)` as well.
+    # unit vector (it includes the surface scaling on curvilinear meshes).
+    # Thus, the prescribed normal heat flux must be scaled by `norm(normal)` as well.
     (; boundary_value_normal_flux_function) = boundary_condition.boundary_condition_heat_flux
     normal_heat_flux = boundary_value_normal_flux_function(x, t, equations) *
                        norm(normal)
 
-    # The tangential viscous stresses vanish (Neumann condition for the tangential velocity).
-    # The normal viscous stress is taken from the interior, since the normal velocity vanishes
-    # (Dirichlet condition for the normal velocity, see the `Gradient` stage).
-    # Thus, the viscous stresses do no work at the wall and the normal energy flux
-    # is the normal heat flux.
-    # Prescribing a vanishing (0, 0, 0) normal stress as well is unstable
-    # (with a growth rate proportional to the viscosity), since the normal velocity would
-    # then be constrained twice.
-    # With this pairing, the boundary terms of the entropy
-    # balance reduce to the entropy flux of the prescribed heat flux, cf. Section 4.2 of
+    # The tangential viscous stresses vanish and the normal viscous stress is taken from the
+    # interior, so the normal energy flux is the normal heat flux. This is the numerical
+    # flux corresponding to the exterior states of Section 4.2 of
     # "Entropy stable modal discontinuous Galerkin schemes and wall boundary conditions
     #  for the compressible Navier-Stokes equations" by Chan, Lin, Warburton 2022.
     # DOI: 10.1016/j.jcp.2021.110723

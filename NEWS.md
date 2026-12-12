@@ -8,6 +8,14 @@ for human readability.
 ## Changes in the v0.18 lifecycle
 
 #### Added
+- `DGMulti` solvers accept now also a single boundary condition instead of a `NamedTuple` (for
+  hyperbolic and parabolic boundary conditions), which is then applied to all tagged
+  boundaries of the `DGMultiMesh`. Moreover,
+  `boundary_condition_periodic` can be used in a `NamedTuple` of boundary conditions for
+  boundaries that are connected periodically by the mesh (e.g., with
+  `periodicity = (true, false)`); it throws an error if the mesh is not periodic there.
+- Added `BoundaryConditionFarField` for ideal-gas compressible Euler equations.
+  It reconstructs the far-field state from characteristic Riemann invariants ([#3525]).
 - Auxiliary variables are now also supported for `DGSEM` on (also statically refined)
   serial `P4estMesh{2}`es without AMR, also on GPUs (nonconservative terms only with
   combined conservative and nonconservative fluxes). The new equations
@@ -59,6 +67,9 @@ for human readability.
   `CompressibleNavierStokesDiffusion3D` on `P4estMesh{3}`es (CPU only).
 
 #### Changed
+- Timed sections of GPU code no longer synchronize the GPU if the timer is disabled via
+  `Trixi.TimerOutputs.disable_timer!(Trixi.timer())`. Thus, disabling the timer avoids
+  the synchronization overhead without invalidating compiled code ([#3526]).
 - Creating a semidiscretization on a `P4estMeshView` of a nonconforming parent mesh
   throws an `ArgumentError` instead of using the mortars of the parent mesh with the
   element indices of the view, which could lead to wrong results or out-of-bounds
@@ -90,13 +101,10 @@ for human readability.
   it previously only checked whether the time step is `NaN`. Results of error-based
   adaptive time stepping without MPI change at round-off level and should be faster
   with multiple threads and default settings ([#3510]).
-- The parabolic velocity boundary condition `Slip` of `BoundaryConditionNavierStokesWall`
-  was unstable with a growth rate proportional to the viscosity, since it constrained the
-  normal velocity twice. Now, the velocity at the wall in the computation of the
-  gradients is the interior velocity without its normal component (instead of the
-  interior velocity mirrored at the wall), and the normal viscous stress is taken from the
-  interior in the divergence of the parabolic fluxes (instead of vanishing). Results of
-  simulations with `Slip` walls change.
+- Fixed the parabolic velocity boundary condition `Slip` of
+  `BoundaryConditionNavierStokesWall`, which returned the exterior states of Chan, Lin,
+  Warburton (2022) instead of the numerical boundary trace and flux and was therefore
+  unstable ([#3524]).
 
 #### Deprecated
 
