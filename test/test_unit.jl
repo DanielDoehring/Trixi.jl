@@ -2003,9 +2003,7 @@ end
 
     # The parabolic operator with wall model walls is stable, i.e., the eigenvalues of
     # its Jacobian (linearized at a uniform flow parallel to the walls) have nonpositive
-    # real parts. A vanishing normal viscous stress at the walls instead of the interior
-    # one yields max(real(eigenvalues)) ≈ 3.0e-9 * maximum(abs, eigenvalues) for this
-    # setup, since the normal velocity is then constrained twice, see `Slip`.
+    # real parts.
     let heat_bc = Adiabatic((x, t, equations) -> 0.0)
         mesh = P4estMesh((2, 2, 1), polydeg = 2, periodicity = (true, false, true),
                          coordinates_min = (0.0, 0.0, 0.0),

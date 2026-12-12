@@ -55,8 +55,7 @@ end
     norm_ = norm(normal_direction)
     factor = v_parallel > 0 ? -tau_wall * norm_ / v_parallel : zero(tau_wall)
 
-    # As for `Slip`, the normal viscous stress is taken from the interior, since the normal
-    # velocity is already imposed in the `Gradient` stage, see `traction_normal`.
+    # As for `Slip`, the normal viscous stress is taken from the interior.
     tau_n1, tau_n2, tau_n3 = traction_normal(flux_inner, normal_direction, equations)
 
     # The wall is at rest, so the normal energy flux is the normal heat flux.
