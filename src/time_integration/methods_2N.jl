@@ -92,7 +92,7 @@ end
 # This implements the interface components described at
 # https://docs.sciml.ai/DiffEqDocs/stable/basics/integrator/#Handling-Integrators
 # which are used in Trixi.jl.
-mutable struct SimpleIntegrator2N{RealT <: Real, uType <: AbstractVector,
+mutable struct SimpleIntegrator2N{RealT <: Real, uType <: AbstractArray,
                                   Params, Sol, F, Alg,
                                   SimpleIntegratorOptions} <: AbstractTimeIntegrator
     u::uType
@@ -129,6 +129,11 @@ function init(ode::ODEProblem, alg::SimpleAlgorithm2N;
 end
 
 function step!(integrator::SimpleIntegrator2N)
+    # `DGMulti` solvers store the solution as a `VectorOfArray` of `SVector`s,
+    # which cannot be updated entry by entry, see `array_for_updates`
+    u_tmp_array = array_for_updates(integrator.u_tmp)
+    du_array = array_for_updates(integrator.du)
+    u_array = array_for_updates(integrator.u)
     @unpack prob = integrator.sol
     @unpack alg = integrator
     t_end = last(prob.tspan)
@@ -142,7 +147,9 @@ function step!(integrator::SimpleIntegrator2N)
     limit_dt!(integrator, t_end)
 
     # one time step
-    integrator.u_tmp .= 0
+    @threaded for i in eachindex(u_tmp_array)
+        u_tmp_array[i] = zero(eltype(u_tmp_array))
+    end
     for stage in eachindex(alg.c)
         t_stage = integrator.t + integrator.dt * alg.c[stage]
         integrator.f(integrator.du, integrator.u, prob.p, t_stage)
@@ -150,10 +157,10 @@ function step!(integrator::SimpleIntegrator2N)
         a_stage = alg.a[stage]
         b_stage_dt = alg.b[stage] * integrator.dt
         @trixi_timeit timer() "Runge-Kutta step" begin
-            @threaded for i in eachindex(integrator.u)
-                integrator.u_tmp[i] = integrator.du[i] -
-                                      integrator.u_tmp[i] * a_stage
-                integrator.u[i] += integrator.u_tmp[i] * b_stage_dt
+            @threaded for i in eachindex(u_tmp_array)
+                u_tmp_array[i] = du_array[i] -
+                                 u_tmp_array[i] * a_stage
+                u_array[i] += u_tmp_array[i] * b_stage_dt
             end
         end
     end

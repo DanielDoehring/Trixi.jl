@@ -190,7 +190,7 @@ end
 # This implements the interface components described at
 # https://docs.sciml.ai/DiffEqDocs/stable/basics/integrator/#Handling-Integrators
 # which are used in Trixi.
-mutable struct PairedExplicitRK2Integrator{RealT <: Real, uType <: AbstractVector,
+mutable struct PairedExplicitRK2Integrator{RealT <: Real, uType <: AbstractArray,
                                            Params, Sol, F,
                                            PairedExplicitRKOptions} <:
                AbstractPairedExplicitRKSingleIntegrator
@@ -242,6 +242,11 @@ function init(ode::ODEProblem, alg::PairedExplicitRK2;
 end
 
 function step!(integrator::PairedExplicitRK2Integrator)
+    # `DGMulti` solvers store the solution as a `VectorOfArray` of `SVector`s,
+    # which cannot be updated entry by entry, see `array_for_updates`
+    u_array = array_for_updates(integrator.u)
+    k1_array = array_for_updates(integrator.k1)
+    du_array = array_for_updates(integrator.du)
     @unpack prob = integrator.sol
     @unpack alg = integrator
     t_end = last(prob.tspan)
@@ -266,10 +271,10 @@ function step!(integrator::PairedExplicitRK2Integrator)
             PERK_ki!(integrator, prob.p, alg, stage)
         end
 
-        @threaded for i in eachindex(integrator.u)
-            integrator.u[i] += integrator.dt *
-                               (alg.b1 * integrator.k1[i] +
-                                alg.bS * integrator.du[i])
+        @threaded for i in eachindex(u_array)
+            u_array[i] += integrator.dt *
+                          (alg.b1 * k1_array[i] +
+                           alg.bS * du_array[i])
         end
     end
 
