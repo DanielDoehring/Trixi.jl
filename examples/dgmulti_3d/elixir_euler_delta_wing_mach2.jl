@@ -1,4 +1,3 @@
-using OrdinaryDiffEqSSPRK
 # Provides the SBP nodes on tetrahedra via an extension of StartUpDG.jl
 using SummationByParts: SummationByParts
 using Trixi
@@ -58,7 +57,7 @@ outflow(x) = (x[1] ≈ maximum(VXYZ[1]))
 
 function farfield(x)
     (x[1] ≈ minimum(VXYZ[1])) || (x[2] ≈ maximum(VXYZ[2])) ||
-    (x[3] ≈ minimum(VXYZ[3])) || (x[3] ≈ maximum(VXYZ[3]))
+        (x[3] ≈ minimum(VXYZ[3])) || (x[3] ≈ maximum(VXYZ[3]))
 end
 
 wall(x) = !symmetry(x) && !outflow(x) && !farfield(x)
@@ -87,9 +86,10 @@ analysis_callback = AnalysisCallback(semi, interval = analysis_interval)
 alive_callback = AliveCallback(alive_interval = 50)
 save_solution = SaveSolutionCallback(interval = analysis_interval,
                                      solution_variables = cons2prim)
+stepsize_callback = StepsizeCallback(cfl = 0.8)
 
 callbacks = CallbackSet(summary_callback, analysis_callback, alive_callback,
-                        save_solution)
+                        save_solution, stepsize_callback)
 
 ###############################################################################
 # run the simulation
@@ -99,6 +99,8 @@ callbacks = CallbackSet(summary_callback, analysis_callback, alive_callback,
 stage_limiter! = PositivityPreservingLimiterZhangShu(thresholds = (1.0e-3, 1.0e-3),
                                                      variables = (Trixi.density, pressure))
 
-sol = solve(ode, SSPRK43(; stage_limiter!, thread = Trixi.Threaded());
-            dt = 0.5 * estimate_dt(mesh, dg),
-            ode_default_options()..., callback = callbacks);
+# Trixi.jl's own SSPRK33 method updates the solution with multiple threads and applies the
+# limiter as stage callback
+sol = Trixi.solve(ode, Trixi.SimpleSSPRK33(stage_callbacks = (stage_limiter!,));
+                  dt = 1, # solve needs some value here but it will be overwritten by the stepsize_callback
+                  ode_default_options()..., callback = callbacks);
