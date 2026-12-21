@@ -1148,6 +1148,30 @@ end
     @test minimum(u_node -> pressure(u_node, equations), u) >= 5.0e-6
 end
 
+@testitem "DGMulti2D: elixir_euler_weak_blast_wave_er.jl" setup=[Setup, DGMulti2D] tags=[:unstructured_dgmulti] begin
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "elixir_euler_weak_blast_wave_er.jl"),
+                        l2=[
+                            0.06149753798568616,
+                            0.050043770509962754,
+                            0.05004377050996297,
+                            0.22481947717352743
+                        ],
+                        linf=[
+                            0.27061900594781296,
+                            0.25887360636921386,
+                            0.2588736063691923,
+                            0.965969239251661
+                        ])
+    # Only the final step, which is not relaxed, changes the entropy
+    entropy_change = (Trixi.integrate(entropy, Trixi.wrap_array(sol.u[end], semi),
+                                      semi.mesh, semi.equations, semi.solver,
+                                      semi.cache) -
+                      Trixi.integrate(entropy, Trixi.wrap_array(ode.u0, semi),
+                                      semi.mesh, semi.equations, semi.solver,
+                                      semi.cache))
+    @test abs(entropy_change) < 1.0e-9
+end
+
 @testitem "DGMulti2D: entropy relaxation methods" setup=[Setup, DGMulti2D] tags=[:unstructured_dgmulti] begin
     # With entropy-conservative fluxes, relaxation methods conserve the entropy up to
     # round-off errors, also for `Polynomial` approximations with interpolation to quadrature
@@ -1158,10 +1182,8 @@ end
                      surface_integral = SurfaceIntegralWeakForm(flux_ranocha),
                      volume_integral = VolumeIntegralFluxDifferencing(flux_ranocha))
         trixi_include(@__MODULE__,
-                      joinpath(EXAMPLES_DIR,
-                               "elixir_euler_kelvin_helmholtz_instability.jl"),
-                      dg = dg, cells_per_dimension = (4, 4), tspan = (0.0, 0.2),
-                      sol = nothing)
+                      joinpath(EXAMPLES_DIR, "elixir_euler_weak_blast_wave_er.jl"),
+                      dg = dg, cells_per_dimension = (4, 4), sol = nothing)
         function entropy_integral(u_ode)
             Trixi.integrate(entropy, Trixi.wrap_array(u_ode, semi),
                             semi.mesh, semi.equations, semi.solver,
