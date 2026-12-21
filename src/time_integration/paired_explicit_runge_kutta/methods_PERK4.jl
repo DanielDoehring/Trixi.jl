@@ -185,7 +185,7 @@ end
 # This implements the interface components described at
 # https://docs.sciml.ai/DiffEqDocs/stable/basics/integrator/#Handling-Integrators
 # which are used in Trixi.jl.
-mutable struct PairedExplicitRK4Integrator{RealT <: Real, uType <: AbstractArray,
+mutable struct PairedExplicitRK4Integrator{RealT <: Real, uType <: AbstractVector,
                                            Params, Sol, F,
                                            PairedExplicitRKOptions} <:
                AbstractPairedExplicitRKSingleIntegrator
@@ -238,20 +238,14 @@ end
 
 # Computes last three stages, i.e., i = S-2, S-1, S
 @inline function PERK4_kS2_to_kS!(integrator::PairedExplicitRK4Integrator, p, alg)
-    # `DGMulti` solvers store the solution as a `VectorOfArray` of `SVector`s,
-    # which cannot be updated entry by entry, see `array_for_updates`
-    u_tmp_array = array_for_updates(integrator.u_tmp)
-    u_array = array_for_updates(integrator.u)
-    k1_array = array_for_updates(integrator.k1)
-    du_array = array_for_updates(integrator.du)
     for stage in 1:2
-        @threaded for i in eachindex(u_tmp_array)
-            u_tmp_array[i] = u_array[i] +
-                             integrator.dt *
-                             (alg.a_matrix_constant[1, stage] *
-                              k1_array[i] +
-                              alg.a_matrix_constant[2, stage] *
-                              du_array[i])
+        @threaded for i in eachindex(integrator.u)
+            integrator.u_tmp[i] = integrator.u[i] +
+                                  integrator.dt *
+                                  (alg.a_matrix_constant[1, stage] *
+                                   integrator.k1[i] +
+                                   alg.a_matrix_constant[2, stage] *
+                                   integrator.du[i])
         end
 
         integrator.f(integrator.du, integrator.u_tmp, p,
@@ -260,26 +254,26 @@ end
     end
 
     # Last stage
-    @threaded for i in eachindex(u_tmp_array)
-        u_tmp_array[i] = u_array[i] +
-                         integrator.dt *
-                         (alg.a_matrix_constant[1, 3] * k1_array[i] +
-                          alg.a_matrix_constant[2, 3] * du_array[i])
+    @threaded for i in eachindex(integrator.u)
+        integrator.u_tmp[i] = integrator.u[i] +
+                              integrator.dt *
+                              (alg.a_matrix_constant[1, 3] * integrator.k1[i] +
+                               alg.a_matrix_constant[2, 3] * integrator.du[i])
     end
 
     # Store K_{S-1} in `k1`:
-    @threaded for i in eachindex(u_tmp_array)
-        k1_array[i] = du_array[i]
+    @threaded for i in eachindex(integrator.u)
+        integrator.k1[i] = integrator.du[i]
     end
 
     integrator.f(integrator.du, integrator.u_tmp, p,
                  integrator.t + alg.c[alg.num_stages] * integrator.dt)
 
-    @threaded for i in eachindex(u_tmp_array)
+    @threaded for i in eachindex(integrator.u)
         # Note that 'k1' carries the values of K_{S-1}
         # and that we construct 'K_S' "in-place" from 'integrator.du'
-        u_array[i] += 0.5 * integrator.dt *
-                      (k1_array[i] + du_array[i])
+        integrator.u[i] += 0.5 * integrator.dt *
+                           (integrator.k1[i] + integrator.du[i])
     end
 
     return nothing

@@ -132,7 +132,7 @@ struct ParsaniKetchesonDeconinck3Sstar32 <: SimpleAlgorithm3Sstar
     end
 end
 
-mutable struct SimpleIntegrator3Sstar{RealT <: Real, uType <: AbstractArray,
+mutable struct SimpleIntegrator3Sstar{RealT <: Real, uType <: AbstractVector,
                                       Params, Sol, F, Alg,
                                       SimpleIntegratorOptions} <: AbstractTimeIntegrator
     u::uType
@@ -173,12 +173,6 @@ function init(ode::ODEProblem, alg::SimpleAlgorithm3Sstar;
 end
 
 function step!(integrator::SimpleIntegrator3Sstar)
-    # `DGMulti` solvers store the solution as a `VectorOfArray` of `SVector`s,
-    # which cannot be updated entry by entry, see `array_for_updates`
-    u_tmp1_array = array_for_updates(integrator.u_tmp1)
-    u_array = array_for_updates(integrator.u)
-    u_tmp2_array = array_for_updates(integrator.u_tmp2)
-    du_array = array_for_updates(integrator.du)
     @unpack prob = integrator.sol
     @unpack alg = integrator
     t_end = last(prob.tspan)
@@ -192,10 +186,8 @@ function step!(integrator::SimpleIntegrator3Sstar)
     limit_dt!(integrator, t_end)
 
     # one time step
-    @threaded for i in eachindex(u_tmp1_array)
-        u_tmp1_array[i] = zero(eltype(u_tmp1_array))
-        u_tmp2_array[i] = u_array[i]
-    end
+    integrator.u_tmp1 .= zero(eltype(integrator.u_tmp1))
+    integrator.u_tmp2 .= integrator.u
     for stage in eachindex(alg.c)
         t_stage = integrator.t + integrator.dt * alg.c[stage]
         prob.f(integrator.du, integrator.u, prob.p, t_stage)
@@ -206,12 +198,12 @@ function step!(integrator::SimpleIntegrator3Sstar)
         gamma3_stage = alg.gamma3[stage]
         beta_stage_dt = alg.beta[stage] * integrator.dt
         @trixi_timeit timer() "Runge-Kutta step" begin
-            @threaded for i in eachindex(u_tmp1_array)
-                u_tmp1_array[i] += delta_stage * u_array[i]
-                u_array[i] = (gamma1_stage * u_array[i] +
-                              gamma2_stage * u_tmp1_array[i] +
-                              gamma3_stage * u_tmp2_array[i] +
-                              beta_stage_dt * du_array[i])
+            @threaded for i in eachindex(integrator.u)
+                integrator.u_tmp1[i] += delta_stage * integrator.u[i]
+                integrator.u[i] = (gamma1_stage * integrator.u[i] +
+                                   gamma2_stage * integrator.u_tmp1[i] +
+                                   gamma3_stage * integrator.u_tmp2[i] +
+                                   beta_stage_dt * integrator.du[i])
             end
         end
     end

@@ -184,7 +184,7 @@ end
 # This implements the interface components described at
 # https://docs.sciml.ai/DiffEqDocs/stable/basics/integrator/#Handling-Integrators
 # which are used in Trixi.jl.
-mutable struct PairedExplicitRK3Integrator{RealT <: Real, uType <: AbstractArray,
+mutable struct PairedExplicitRK3Integrator{RealT <: Real, uType <: AbstractVector,
                                            Params, Sol, F,
                                            PairedExplicitRKOptions} <:
                AbstractPairedExplicitRKSingleIntegrator
@@ -239,12 +239,6 @@ function init(ode::ODEProblem, alg::PairedExplicitRK3;
 end
 
 function step!(integrator::PairedExplicitRK3Integrator)
-    # `DGMulti` solvers store the solution as a `VectorOfArray` of `SVector`s,
-    # which cannot be updated entry by entry, see `array_for_updates`
-    kS1_array = array_for_updates(integrator.kS1)
-    du_array = array_for_updates(integrator.du)
-    u_array = array_for_updates(integrator.u)
-    k1_array = array_for_updates(integrator.k1)
     @unpack prob = integrator.sol
     @unpack alg = integrator
     t_end = last(prob.tspan)
@@ -269,19 +263,19 @@ function step!(integrator::PairedExplicitRK3Integrator)
         end
 
         # We need to store `du` of the S-1 stage in `kS1` for the final update:
-        @threaded for i in eachindex(kS1_array)
-            kS1_array[i] = du_array[i]
+        @threaded for i in eachindex(integrator.u)
+            integrator.kS1[i] = integrator.du[i]
         end
 
         PERK_ki!(integrator, prob.p, alg, alg.num_stages)
 
-        @threaded for i in eachindex(kS1_array)
+        @threaded for i in eachindex(integrator.u)
             # "Own" PairedExplicitRK based on SSPRK33.
             # Note that 'kS1' carries the values of K_{S-1}
             # and that we construct 'K_S' "in-place" from 'integrator.du'
-            u_array[i] += integrator.dt *
-                          (k1_array[i] + kS1_array[i] +
-                           4.0 * du_array[i]) / 6.0
+            integrator.u[i] += integrator.dt *
+                               (integrator.k1[i] + integrator.kS1[i] +
+                                4.0 * integrator.du[i]) / 6.0
         end
     end
 

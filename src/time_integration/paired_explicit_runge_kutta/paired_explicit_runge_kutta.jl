@@ -94,13 +94,9 @@ first_tstop(integrator::AbstractPairedExplicitRKIntegrator) = first(integrator.o
 end
 
 @inline function PERK_k2!(integrator::AbstractPairedExplicitRKSingleIntegrator, p, alg)
-    # `DGMulti` solvers store the solution as a `VectorOfArray` of `SVector`s,
-    # which cannot be updated entry by entry, see `array_for_updates`
-    u_tmp_array = array_for_updates(integrator.u_tmp)
-    u_array = array_for_updates(integrator.u)
-    k1_array = array_for_updates(integrator.k1)
-    @threaded for i in eachindex(u_tmp_array)
-        u_tmp_array[i] = u_array[i] + alg.c[2] * integrator.dt * k1_array[i]
+    @threaded for i in eachindex(integrator.du)
+        integrator.u_tmp[i] = integrator.u[i] +
+                              alg.c[2] * integrator.dt * integrator.k1[i]
     end
 
     integrator.f(integrator.du, integrator.u_tmp, p,
@@ -111,18 +107,12 @@ end
 
 @inline function PERK_ki!(integrator::AbstractPairedExplicitRKSingleIntegrator, p, alg,
                           stage)
-    # `DGMulti` solvers store the solution as a `VectorOfArray` of `SVector`s,
-    # which cannot be updated entry by entry, see `array_for_updates`
-    u_tmp_array = array_for_updates(integrator.u_tmp)
-    u_array = array_for_updates(integrator.u)
-    k1_array = array_for_updates(integrator.k1)
-    du_array = array_for_updates(integrator.du)
     # Construct current state
-    @threaded for i in eachindex(u_tmp_array)
-        u_tmp_array[i] = u_array[i] +
-                         integrator.dt *
-                         (alg.a_matrix[1, stage - 2] * k1_array[i] +
-                          alg.a_matrix[2, stage - 2] * du_array[i])
+    @threaded for i in eachindex(integrator.u)
+        integrator.u_tmp[i] = integrator.u[i] +
+                              integrator.dt *
+                              (alg.a_matrix[1, stage - 2] * integrator.k1[i] +
+                               alg.a_matrix[2, stage - 2] * integrator.du[i])
     end
 
     integrator.f(integrator.du, integrator.u_tmp, p,

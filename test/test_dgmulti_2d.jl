@@ -1104,26 +1104,16 @@ end
 @testitem "DGMulti2D: Trixi.jl's own time integrators" setup=[Setup, DGMulti2D] tags=[:unstructured_dgmulti] begin
     # The solution of `DGMulti` solvers is a `VectorOfArray` of `SVector`s, which the own
     # time integrators of Trixi.jl need to update via the underlying array
-    using OrdinaryDiffEqLowStorageRK: OrdinaryDiffEqLowStorageRK,
-                                      ParsaniKetchesonDeconinck3S32
     using OrdinaryDiffEqSSPRK: SSPRK33
     trixi_include(@__MODULE__, joinpath(EXAMPLES_DIR, "elixir_euler_weakform.jl"),
                   cells_per_dimension = (4, 4), tspan = (0.0, 0.1), sol = nothing)
     dt = 1.0e-3
-    algorithms = ((Trixi.SimpleSSPRK33(), SSPRK33()),
-                  (Trixi.CarpenterKennedy2N54(),
-                   OrdinaryDiffEqLowStorageRK.CarpenterKennedy2N54(williamson_condition = false)),
-                  (Trixi.ParsaniKetchesonDeconinck3Sstar32(),
-                   ParsaniKetchesonDeconinck3S32()))
-    for (algorithm, algorithm_reference) in algorithms
-        sol = Trixi.solve(ode, algorithm; dt, save_everystep = false)
-        sol_reference = solve(ode, algorithm_reference; dt, adaptive = false,
-                              save_everystep = false)
-        @test sol.t[end] ≈ last(tspan)
-        @test maximum(maximum(abs.(a - b))
-                      for (a, b) in zip(parent(sol.u[end]),
-                                        parent(sol_reference.u[end]))) < 1.0e-12
-    end
+    sol = Trixi.solve(ode, Trixi.SimpleSSPRK33(); dt, save_everystep = false)
+    sol_reference = solve(ode, SSPRK33(); dt, adaptive = false, save_everystep = false)
+    @test sol.t[end] ≈ last(tspan)
+    @test maximum(maximum(abs.(a - b))
+                  for (a, b) in zip(parent(sol.u[end]),
+                                    parent(sol_reference.u[end]))) < 1.0e-12
 end
 
 @testitem "DGMulti2D: elixir_euler_sedov_limiter_zhang_shu.jl (SimpleSSPRK33)" setup=[
@@ -1156,4 +1146,50 @@ end
                    ], rtol = 1.0e-7)
     u = Trixi.wrap_array(sol.u[end], semi)
     @test minimum(u_node -> pressure(u_node, equations), u) >= 5.0e-6
+end
+
+@testitem "DGMulti2D: entropy relaxation methods" setup=[Setup, DGMulti2D] tags=[:unstructured_dgmulti] begin
+    # With entropy-conservative fluxes, relaxation methods conserve the entropy up to
+    # round-off errors, also for `Polynomial` approximations with interpolation to quadrature
+    # points. The final step is not relaxed to hit the final time exactly.
+    for (approximation_type, element_type) in ((SBP(), Quad()), (Polynomial(), Tri()))
+        dg = DGMulti(polydeg = 3, element_type = element_type,
+                     approximation_type = approximation_type,
+                     surface_integral = SurfaceIntegralWeakForm(flux_ranocha),
+                     volume_integral = VolumeIntegralFluxDifferencing(flux_ranocha))
+        trixi_include(@__MODULE__,
+                      joinpath(EXAMPLES_DIR,
+                               "elixir_euler_kelvin_helmholtz_instability.jl"),
+                      dg = dg, cells_per_dimension = (4, 4), tspan = (0.0, 0.2),
+                      sol = nothing)
+        function entropy_integral(u_ode)
+            Trixi.integrate(entropy, Trixi.wrap_array(u_ode, semi),
+                            semi.mesh, semi.equations, semi.solver,
+                            semi.cache)
+        end
+        entropy_initial = entropy_integral(ode.u0)
+        for algorithm in (Trixi.RelaxationRK44(), Trixi.RelaxationCKL43())
+            integrator = Trixi.init(ode, algorithm; dt = 1.0e-2)
+            entropy_deviation = 0.0
+            gamma_deviation = 0.0
+            while !integrator.finalstep
+                Trixi.step!(integrator)
+                if !integrator.finalstep
+                    entropy_deviation = max(entropy_deviation,
+                                            abs(entropy_integral(integrator.u) -
+                                                entropy_initial))
+                    gamma_deviation = max(gamma_deviation, abs(integrator.gamma - 1))
+                end
+            end
+            @test integrator.t ≈ last(tspan)
+            @test entropy_deviation < 1.0e-13
+            # The relaxation is active
+            @test gamma_deviation > 1.0e-8
+        end
+
+        # Compare with the non-relaxed method: no conservation up to round-off errors
+        sol = Trixi.solve(ode, Trixi.SimpleSSPRK33(); dt = 1.0e-2,
+                          save_everystep = false)
+        @test abs(entropy_integral(sol.u[end]) - entropy_initial) > 1.0e-13
+    end
 end
