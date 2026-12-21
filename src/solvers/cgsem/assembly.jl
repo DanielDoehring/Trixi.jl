@@ -388,6 +388,21 @@ function l2_projection!(u, assembly::AssemblyCGSEM, mesh, equations, solver::CGS
     return nothing
 end
 
+# Jacobian-weighted sum of the copies `local_nodes` of a global node. This is a separate
+# function since the closure passed to `ntuple` and the type parameter `NVARS` cannot be
+# used inside of `@threaded` loops: Polyester.jl fails for the macro `@inline` in the
+# closure, and `NVARS` is not a compile-time constant inside of `@threaded`.
+@inline function _sum_copies_weighted(u_nodes, inverse_jacobian, local_nodes,
+                                      ::Val{NVARS}) where {NVARS}
+    u_sum = zero(SVector{NVARS, eltype(u_nodes)})
+    for local_index in local_nodes
+        u_local = SVector(ntuple(@inline(v->u_nodes[v, local_index]), Val(NVARS)))
+        u_sum = u_sum + inv(inverse_jacobian[local_index]) * u_local
+    end
+
+    return u_sum
+end
+
 # Kernel of `l2_projection!` for element-local arrays with `NVARS` variables per node,
 # e.g., the solution (`NVARS = nvariables(equations)`) or the auxiliary variables
 # (`NVARS = nauxvariables(equations)`)
@@ -406,6 +421,7 @@ function _l2_projection!(u, assembly::AssemblyCGSEM, ::Val{NVARS},
     # which shares the memory of `u`. Since `inverse_jacobian` has the size
     # `assembly.dims`, it is indexed by the linear indices of the copies directly.
     u_nodes = reshape(u, NVARS, :)
+    nvars = Val(NVARS)
 
     # The rows of the global-to-local map partition the element-local nodes, so the
     # loop is free of write conflicts.
@@ -417,12 +433,8 @@ function _l2_projection!(u, assembly::AssemblyCGSEM, ::Val{NVARS},
             if length(local_nodes) > 1
                 # Gather: Jacobian-weighted sum of all copies in their fixed (ascending
                 # element id) order so that the result is deterministic
-                u_sum = zero(SVector{NVARS, eltype(u_nodes)})
-                for local_index in local_nodes
-                    u_local = SVector(ntuple(@inline(v->u_nodes[v, local_index]),
-                                             Val(NVARS)))
-                    u_sum = u_sum + inv(inverse_jacobian[local_index]) * u_local
-                end
+                u_sum = _sum_copies_weighted(u_nodes, inverse_jacobian, local_nodes,
+                                             nvars)
                 u_projected = inverse_sum_jacobian[global_index] * u_sum
 
                 # Scatter: all copies receive the same value
