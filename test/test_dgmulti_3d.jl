@@ -465,3 +465,77 @@ end
     # The shock capturing is active, i.e., the low-order method is used
     @test maximum(indicator_sc.cache.alpha) > 0
 end
+
+@testitem "DGMulti3D: limiter_zhang_shu! (GaussSBP, Polynomial)" setup=[Setup, DGMulti3D] tags=[:unstructured_dgmulti] begin
+    equations = CompressibleEulerEquations3D(1.4)
+    thresholds = (1.0e-7, 1.0e-7)
+    variables = (Trixi.density, pressure)
+    limiter! = PositivityPreservingLimiterZhangShu(thresholds = thresholds,
+                                                   variables = variables)
+
+    # The steep profile causes undershoots of the density and the pressure
+    function initial_condition_steep(x, t, equations::CompressibleEulerEquations3D)
+        profile = 0.5 * (1 - tanh(40 * (sqrt(x[1]^2 + x[2]^2 + x[3]^2) - 0.5)))
+        return prim2cons(SVector(1.0e-3 + profile, 0.0, 0.0, 0.0, 1.0e-6 + profile),
+                         equations)
+    end
+
+    # The Jacobian is not constant on the elements of the curved mesh
+    function mapping(x, y, z)
+        return (x + 0.05 * sinpi(x) * cospi(0.5 * y) * cospi(0.5 * z), y, z)
+    end
+
+    configurations = ((Hex(), GaussSBP(), VolumeIntegralFluxDifferencing(flux_ranocha)),
+                      (Tet(), Polynomial(), VolumeIntegralWeakForm()))
+    for (element_type, approximation_type, volume_integral) in configurations
+        dg = DGMulti(polydeg = 3, element_type = element_type,
+                     approximation_type = approximation_type,
+                     surface_integral = SurfaceIntegralWeakForm(flux_lax_friedrichs),
+                     volume_integral = volume_integral)
+        mesh = DGMultiMesh(dg, (4, 4, 4), mapping; periodicity = true)
+        semi = SemidiscretizationHyperbolic(mesh, equations, initial_condition_steep,
+                                            dg;
+                                            boundary_conditions = boundary_condition_periodic)
+        u_ode = compute_coefficients(0.0, semi)
+        u = Trixi.wrap_array(u_ode, semi)
+
+        # Values at the volume quadrature, face quadrature, and solution nodes
+        (; Vq, Vf) = dg.basis
+        function interpolate(V, element)
+            return [sum(V[q, i] * u[i, element] for i in axes(u, 1)) for q in axes(V, 1)]
+        end
+        function minimum_on_element(variable, element)
+            node_values = vcat(interpolate(Vq, element), interpolate(Vf, element),
+                               u[:, element])
+            return minimum(u_node -> variable(u_node, equations), node_values)
+        end
+        function cell_average(element)
+            weights = view(mesh.md.wJq, :, element)
+            return sum(weights .* interpolate(Vq, element)) / sum(weights)
+        end
+
+        elements = Trixi.eachelement(mesh, dg, semi.cache)
+        is_admissible = [all(minimum_on_element(variable, element) >= threshold
+                             for (threshold, variable) in zip(thresholds, variables))
+                         for element in elements]
+        @test any(is_admissible)
+        @test !all(is_admissible)
+        cell_averages_before = cell_average.(elements)
+        u_before = [u[i, element] for i in axes(u, 1), element in elements]
+
+        limiter!(u_ode, nothing, semi, 0.0)
+
+        for element in elements
+            for (threshold, variable) in zip(thresholds, variables)
+                @test minimum_on_element(variable, element) >=
+                      threshold * (1 - 1.0e-8)
+            end
+            @test isapprox(cell_average(element), cell_averages_before[element],
+                           atol = 1.0e-14)
+            # Elements without bound violations are not changed
+            if is_admissible[element]
+                @test u[:, element] == u_before[:, element]
+            end
+        end
+    end
+end
