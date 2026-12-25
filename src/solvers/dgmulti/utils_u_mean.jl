@@ -13,20 +13,27 @@
 # the nodal values are not quadrature values, so a weighted nodal mean is not the cell
 # average.
 
-# `mesh.md.wJq` contains the volume quadrature weights multiplied by the Jacobian at the
-# volume quadrature nodes, which are the solution nodes for `DGMultiSBP`. This also
-# covers non-affine meshes, where the Jacobian varies within an element.
 @inline function compute_u_mean(u, element, mesh::DGMultiMesh, equations,
                                 dg::DGMultiSBP, cache)
+    return compute_quadrature_mean(u, element, mesh, dg, cache)
+end
+
+# Compute the cell average from the values `u_values` at the volume quadrature nodes, which
+# are the solution nodes for `DGMultiSBP`.
+# `mesh.md.wJq` contains the volume quadrature weights multiplied by the Jacobian at the
+# volume quadrature nodes. This also covers non-affine meshes, where the Jacobian varies
+# within an element.
+@inline function compute_quadrature_mean(u_values, element, mesh::DGMultiMesh,
+                                         dg::DGMulti, cache)
     (; wJq) = mesh.md
 
-    u_mean = zero(u[1, element])
+    u_mean = zero(u_values[1, element])
     total_volume = zero(eltype(wJq))
     for i in each_quad_node(mesh, dg, cache)
         wJq_node = wJq[i, element]
         total_volume += wJq_node
         # explicit a = a + b * c instead of a += b * c to enable @muladd
-        u_mean = u_mean + u[i, element] * wJq_node
+        u_mean = u_mean + u_values[i, element] * wJq_node
     end
     return u_mean / total_volume # normalize with the total volume
 end
