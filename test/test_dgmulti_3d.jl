@@ -466,7 +466,10 @@ end
     @test maximum(indicator_sc.cache.alpha) > 0
 end
 
-@testitem "DGMulti3D: limiter_zhang_shu! (GaussSBP, Polynomial)" setup=[Setup, DGMulti3D] tags=[:unstructured_dgmulti] begin
+@testitem "DGMulti3D: limiter_zhang_shu! (GaussSBP, Polynomial, wedges)" setup=[
+    Setup,
+    DGMulti3D
+] tags=[:unstructured_dgmulti] begin
     equations = CompressibleEulerEquations3D(1.4)
     thresholds = (1.0e-7, 1.0e-7)
     variables = (Trixi.density, pressure)
@@ -485,10 +488,15 @@ end
         return (x + 0.05 * sinpi(x) * cospi(0.5 * y) * cospi(0.5 * z), y, z)
     end
 
-    configurations = ((Hex(), GaussSBP(), VolumeIntegralFluxDifferencing(flux_ranocha)),
-                      (Tet(), Polynomial(), VolumeIntegralWeakForm()))
-    for (element_type, approximation_type, volume_integral) in configurations
-        dg = DGMulti(polydeg = 3, element_type = element_type,
+    # A tuple of polynomial degrees creates tensor-product wedges
+    weak_form = VolumeIntegralWeakForm()
+    configurations = ((3, Hex(), GaussSBP(),
+                       VolumeIntegralFluxDifferencing(flux_ranocha)),
+                      (3, Tet(), Polynomial(), weak_form),
+                      ((2, 3), Wedge(), Polynomial(), weak_form),
+                      ((3, 2), Wedge(), SBP(), weak_form))
+    for (polydeg, element_type, approximation_type, volume_integral) in configurations
+        dg = DGMulti(polydeg = polydeg, element_type = element_type,
                      approximation_type = approximation_type,
                      surface_integral = SurfaceIntegralWeakForm(flux_lax_friedrichs),
                      volume_integral = volume_integral)
@@ -502,7 +510,7 @@ end
         # Values at the volume quadrature, face quadrature, and solution nodes
         (; Vq, Vf) = dg.basis
         function interpolate(V, element)
-            return [sum(V[q, i] * u[i, element] for i in axes(u, 1)) for q in axes(V, 1)]
+            return V * collect(u[:, element])
         end
         function minimum_on_element(variable, element)
             node_values = vcat(interpolate(Vq, element), interpolate(Vf, element),

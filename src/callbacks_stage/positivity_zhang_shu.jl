@@ -19,8 +19,8 @@ The order of the `variables` is important and might have a strong influence
 on the robustness.
 
 The limiter is available for [`DGSEM`](@ref) on all mesh types and for [`DGMulti`](@ref)
-solvers with `SBP()`, `GaussSBP()`, and `Polynomial()` approximation types. For the latter two,
-the thresholds are enforced at the volume and face quadrature nodes and at the solution nodes.
+solvers with `SBP()`, `GaussSBP()`, and `Polynomial()` approximation types, including
+tensor-product wedges. For `GaussSBP()`, `Polynomial()`, and tensor-product wedges, the thresholds are enforced at the volume and face quadrature nodes and at the solution nodes.
 Flux differencing volume integrals with these types use entropy-projected values, for which
 the limiter does not guarantee the thresholds.
 """

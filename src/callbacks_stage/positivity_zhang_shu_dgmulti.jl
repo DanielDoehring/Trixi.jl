@@ -45,8 +45,9 @@ function limiter_zhang_shu!(u, threshold::Real, variable,
     return nothing
 end
 
-# For `Polynomial` approximation types (including `GaussSBP`), the solution nodes are in
-# general neither volume nor face quadrature nodes. Thus, the bounds are enforced at
+# For `Polynomial` approximation types (including `GaussSBP`) and tensor-product wedges, the
+# solution nodes are in general neither volume nor face quadrature nodes. Thus, the bounds
+# are enforced at
 # - the volume quadrature nodes, whose weighted mean is the cell average,
 # - the face quadrature nodes, and
 # - the solution nodes, which are used, e.g., to compute the CFL time step.
@@ -58,7 +59,8 @@ end
 # values.
 function limiter_zhang_shu!(u, threshold::Real, variable,
                             mesh::DGMultiMesh, equations,
-                            dg::DGMulti{NDIMS, ElemType, <:Polynomial},
+                            dg::DGMulti{NDIMS, ElemType,
+                                        <:Union{Polynomial, TensorProductWedge}},
                             cache) where {NDIMS, ElemType}
     rd = dg.basis
     # These buffers are recomputed whenever the right-hand side is evaluated

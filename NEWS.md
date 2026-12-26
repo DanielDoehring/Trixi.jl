@@ -51,7 +51,8 @@ for human readability.
   `BoundaryConditionDirichlet` and a `BoundaryConditionNeumann`, e.g., to `Float32` for
   a callable struct with its own `Adapt.adapt_structure` method ([#3509]).
 - The `PositivityPreservingLimiterZhangShu` now also supports `DGMulti` solvers with
-  `GaussSBP()` and `Polynomial()` approximation types. The thresholds are enforced at the
+  `GaussSBP()` and `Polynomial()` approximation types and with tensor-product wedges
+  (also with `SBP()`). The thresholds are enforced at the
   volume and face quadrature nodes and at the solution nodes, but not for the
   entropy-projected values used by flux differencing volume integrals.
 - `ParabolicFormulationLocalDG` is now supported for `DGMulti` solvers, i.e., the
