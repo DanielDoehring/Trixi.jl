@@ -385,8 +385,9 @@ export SummaryCallback, SteadyStateCallback, AnalysisCallback, AliveCallback,
 export load_mesh, load_time, load_timestep, load_timestep!, load_dt,
        load_adaptive_time_integrator!
 
-export ControllerThreeLevel, ControllerThreeLevelCombined,
-       IndicatorLöhner, IndicatorLoehner, IndicatorMax, IndicatorNodalFunction
+export ControllerThreeLevel, ControllerThreeLevelCombined, ControllerMultiresolution,
+       IndicatorLöhner, IndicatorLoehner, IndicatorMax, IndicatorNodalFunction,
+       IndicatorMultiresolution
 
 export PositivityPreservingLimiterZhangShu, PositivityPreservingLimiterLiuZhang,
        EntropyBoundedLimiter

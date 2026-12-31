@@ -51,6 +51,15 @@
 # amr_indicator = IndicatorMax(semi, variable=variable)
 # ````
 
+# [`IndicatorMultiresolution`](@ref) is based on the multiresolution analysis of
+# [Gerhard et al. (2022)](https://doi.org/10.1007/s42967-020-00101-6).
+# It measures the information that would be lost if elements were coarsened.
+# This indicator requires the `ControllerMultiresolution` described below and
+# is currently only available for two-dimensional `P4estMesh`es.
+# ````julia
+# amr_indicator = IndicatorMultiresolution(semi, variable=variable)
+# ````
+
 # ### Controllers
 # The spatial discretization into elements is tree-based for both AMR supporting mesh types `TreeMesh`
 # and `P4estMesh`. Thus, the higher the level in the tree the higher the level of refinement.
@@ -86,6 +95,20 @@
 # ````
 # This controller is for instance used in
 # [`elixir_euler_astro_jet_amr.jl`](https://github.com/trixi-framework/Trixi.jl/blob/main/examples/tree_2d_dgsem/elixir_euler_astro_jet_amr.jl).
+
+# The [`ControllerMultiresolution`](@ref) is designed for the `IndicatorMultiresolution`.
+# It does not require separate thresholds for different levels.
+# Instead, the thresholds are chosen such that the error caused by coarsening is
+# proportional to the error of a uniform mesh with refinement level `max_level`.
+# By default, the solution is assumed to be smooth.
+# If it contains discontinuities, set the `expected_order` of accuracy to one.
+# ````julia
+# amr_controller = ControllerMultiresolution(semi, amr_indicator;
+#                                            base_level=1, max_level=4,
+#                                            expected_order=1)
+# ````
+# This controller is for instance used in
+# [`elixir_euler_NACA0012airfoil_mach085_amr_mra.jl`](https://github.com/trixi-framework/Trixi.jl/blob/main/examples/p4est_2d_dgsem/elixir_euler_NACA0012airfoil_mach085_amr_mra.jl).
 
 # ### Callback
 # The AMR indicator and controller are added to the simulation through the callback [`AMRCallback`](@ref).

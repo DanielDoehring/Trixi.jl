@@ -21,8 +21,8 @@ of this can be found at [`examples/tree_2d_dgsem/elixir_advection_basic.jl`](htt
 Trixi.jl uses a hierarchical Cartesian mesh which can be locally refined in a solution-adaptive way.
 This can be used to speed up simulations with minimal loss in overall accuracy. Adaptive mesh refinement (AMR) can be used by
 passing an [`AMRCallback`](@ref) to the ODE solver. The `AMRCallback` requires a controller such as
-[`ControllerThreeLevel`](@ref) or [`ControllerThreeLevelCombined`](@ref) to tell the AMR
-algorithm which cells to refine/coarsen.
+[`ControllerThreeLevel`](@ref), [`ControllerThreeLevelCombined`](@ref), or
+[`ControllerMultiresolution`](@ref) to tell the AMR algorithm which cells to refine/coarsen.
 
 An example elixir using AMR can be found at [`examples/tree_2d_dgsem/elixir_advection_amr.jl`](https://github.com/trixi-framework/Trixi.jl/blob/main/examples/tree_2d_dgsem/elixir_advection_amr.jl).
 

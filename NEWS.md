@@ -65,6 +65,9 @@ for human readability.
 - The experimental solver `CGSEM` now supports auxiliary variables of the hyperbolic
   terms, passed via the keyword argument `aux_field` of `SemidiscretizationHyperbolic`
   ([#3516]).
+- Added `IndicatorMultiresolution` and `ControllerMultiresolution` for adaptive mesh
+  refinement based on a wavelet-free multiresolution analysis. They are available for
+  `DGSEM` on serial, possibly curved `P4estMesh{2}`es.
 
 #### Changed
 - Parabolic boundary conditions now receive the transformed solution at the boundary

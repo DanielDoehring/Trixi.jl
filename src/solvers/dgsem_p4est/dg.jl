@@ -109,6 +109,9 @@ end
 
 include("containers.jl")
 
+# Indicators used for adaptive mesh refinement
+include("indicators_2d.jl")
+
 include("dg_2d.jl")
 include("dg_2d_parabolic.jl")
 include("dg_2d_gpu.jl")
