@@ -104,6 +104,13 @@ end
     @test sort(cache.family_levels) == [0, 1, 1, 2, 3]
     @test cache.family_volumes == 2 * 0.5 .^ cache.family_levels
 
+    # The scaled norm of the details of a jump from -1 to 1 at the center of a cell is
+    # sqrt(1 - 3/4 - 7/64) = 3/8 if the integral is computed exactly
+    jump_center(x, t, equations) = SVector(x[1] < 0 ? -1.0 : 1.0)
+    cache = compute_details(jump_center; initial_refinement_level = 1,
+                            refine_locally = false)
+    @test isapprox(only(cache.detail_norms), 3 / 8, rtol = 0.01)
+
     # The details decrease with the optimal order where the solution is smooth
     # and do not decrease at discontinuities
     smooth(x, t, equations) = SVector(2 + sinpi(x[1]))

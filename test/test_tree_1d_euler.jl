@@ -489,6 +489,16 @@ end
                       volume_integral)
 end
 
+@testitem "TreeMesh1D Euler: elixir_euler_shu_osher_amr_mra.jl" setup=[Setup, TreeMesh1DEuler] tags=[:tree_part1] begin
+    @test_trixi_include(joinpath(EXAMPLES_DIR, "elixir_euler_shu_osher_amr_mra.jl"),
+                        l2=[0.0, 0.0, 0.0],
+                        linf=[0.0, 0.0, 0.0],
+                        tspan=(0.0, 0.2))
+    # Ensure that we do not have excessive memory allocations
+    # (e.g., from type instabilities)
+    @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)
+end
+
 @testitem "TreeMesh1D Euler: elixir_euler_blast_wave_entropy_bounded.jl" setup=[
     Setup,
     TreeMesh1DEuler
