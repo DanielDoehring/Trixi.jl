@@ -67,7 +67,7 @@ for human readability.
   ([#3516]).
 - Added `IndicatorMultiresolution` and `ControllerMultiresolution` for adaptive mesh
   refinement based on a wavelet-free multiresolution analysis. They are available for
-  `DGSEM` on serial, possibly curved `P4estMesh{2}`es.
+  `DGSEM` on `TreeMesh{1}`es and serial, possibly curved `P4estMesh{2}`es.
 
 #### Changed
 - Parabolic boundary conditions now receive the transformed solution at the boundary

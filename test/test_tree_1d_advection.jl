@@ -68,6 +68,125 @@ end
     @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)
 end
 
+@testitem "TreeMesh1D: IndicatorMultiresolution" setup=[Setup, TreeMesh1DAdvection] tags=[:tree_part1] begin
+    equations = LinearScalarAdvectionEquation1D(1.0)
+    polydeg = 3
+    solver = DGSEM(; polydeg, surface_flux = flux_lax_friedrichs)
+
+    function compute_details(initial_condition; initial_refinement_level = 2,
+                             refine_locally = true, kwargs...)
+        mesh = TreeMesh(-1.0, 1.0; initial_refinement_level, periodicity = false)
+        if refine_locally
+            # Refine the leftmost element twice to get refined cells whose children are
+            # an element and a cell that has been refined further
+            for _ in 1:2
+                Trixi.refine!(mesh.tree, [first(Trixi.leaf_cells(mesh.tree))])
+            end
+        end
+        boundary_conditions = BoundaryConditionDirichlet(initial_condition)
+        semi = SemidiscretizationHyperbolic(mesh, equations, initial_condition, solver;
+                                            boundary_conditions)
+        indicator = IndicatorMultiresolution(semi; kwargs...)
+        u_ode = compute_coefficients(0.0, semi)
+        GC.@preserve u_ode begin
+            u = Trixi.wrap_array(u_ode, semi)
+            indicator(u, Trixi.mesh_equations_solver_cache(semi)...)
+        end
+        return indicator.cache
+    end
+
+    # The details of polynomials vanish if they can be represented on all refined cells
+    cubic(x, t, equations) = SVector(1 + x[1] - 2 * x[1]^2 + x[1]^3)
+    cache = compute_details(cubic)
+    @test maximum(cache.detail_norms) < 1.0e-13
+
+    # All refined cells are considered, not only the parent cells of the elements
+    @test sort(cache.family_levels) == [0, 1, 1, 2, 3]
+    @test cache.family_volumes == 2 * 0.5 .^ cache.family_levels
+
+    # The details decrease with the optimal order where the solution is smooth
+    # and do not decrease at discontinuities
+    smooth(x, t, equations) = SVector(2 + sinpi(x[1]))
+    jump(x, t, equations) = SVector(x[1] < 0.1 ? 1.0 : 2.0)
+    norms_smooth, norms_jump = map((smooth, jump)) do initial_condition
+        map((5, 6)) do initial_refinement_level
+            cache = compute_details(initial_condition; initial_refinement_level,
+                                    refine_locally = false)
+            maximum(cache.alpha)
+        end
+    end
+    @test isapprox(log2(norms_smooth[1] / norms_smooth[2]), polydeg + 1, atol = 0.1)
+    @test isapprox(norms_jump[1], norms_jump[2], rtol = 0.2)
+
+    # Without reference values, the scaled norms do not depend on the units of the variables
+    smooth_small(x, t, equations) = smooth(x, t, equations) / 1000
+    norms = map((smooth, smooth_small)) do initial_condition
+        compute_details(initial_condition; reference_values = nothing).detail_norms
+    end
+    @test norms[1] ≈ norms[2]
+end
+
+@testitem "TreeMesh1D: ControllerMultiresolution" setup=[Setup, TreeMesh1DAdvection] tags=[:tree_part1] begin
+    equations = LinearScalarAdvectionEquation1D(1.0)
+    solver = DGSEM(polydeg = 3, surface_flux = flux_lax_friedrichs)
+
+    # Check the controller values of all elements given their midpoints.
+    # The cells on level 3 are [0, 1], [1, 2], ..., [7, 8]. The solution is not constant only
+    # in one of them, which has the given `midpoint` and is refined once if `refine_locally`.
+    function check_values(expected_value, midpoint; initial_refinement_level = 4,
+                          refine_locally = false, periodicity = false, kwargs...)
+        mesh = TreeMesh(0.0, 8.0; initial_refinement_level, periodicity)
+        if refine_locally
+            Trixi.refine_box!(mesh.tree, midpoint - 0.5, midpoint + 0.5)
+        end
+        function initial_condition(x, t, equations)
+            return SVector(abs(x[1] - midpoint) < 0.4 ? 2.0 : 1.0)
+        end
+        boundary_conditions = periodicity ? boundary_condition_periodic :
+                              BoundaryConditionDirichlet(initial_condition)
+        semi = SemidiscretizationHyperbolic(mesh, equations, initial_condition, solver;
+                                            boundary_conditions)
+        controller = ControllerMultiresolution(semi, IndicatorMultiresolution(semi);
+                                               max_level = 5, threshold_constant = 0.1,
+                                               expected_order = 1, kwargs...)
+        u_ode = compute_coefficients(0.0, semi)
+        values = GC.@preserve u_ode begin
+            u = Trixi.wrap_array(u_ode, semi)
+            controller(u, Trixi.mesh_equations_solver_cache(semi)...; iter = 1)
+        end
+        (; node_coordinates) = semi.cache.elements
+        return all(eachindex(values)) do element
+            x = (node_coordinates[1, 1, element] + node_coordinates[1, end, element]) / 2
+            values[element] == expected_value(x)
+        end
+    end
+
+    # Refine the children of the cell [3, 4] with significant details and
+    # keep both neighbors refined
+    @test check_values(3.5) do x
+        return 3 < x < 4 ? 1 : (2 < x < 5 ? 0 : -1)
+    end
+    # Same at the boundary, where a second neighbor exists only for periodic domains
+    @test check_values(0.5) do x
+        return 0 < x < 1 ? 1 : (x < 2 ? 0 : -1)
+    end
+    @test check_values(0.5, periodicity = true) do x
+        return 0 < x < 1 ? 1 : (x < 2 || x > 7 ? 0 : -1)
+    end
+
+    # Refine neighboring elements that are larger than the elements with significant details.
+    # The parent cell [2, 4] has significant details, too. Thus, its neighbors [0, 2] and
+    # [4, 6] stay refined, but [6, 8] is coarsened.
+    @test check_values(3.5, initial_refinement_level = 3, refine_locally = true,
+                       refinement_factor = 1000) do x
+        return 3 < x < 4 ? 0 : (2 < x < 5 ? 1 : (x < 6 ? 0 : -1))
+    end
+
+    # Bounds of the refinement level
+    @test check_values(x -> -1, 3.5, max_level = 3)
+    @test check_values(x -> 1, 3.5, base_level = 5)
+end
+
 @testitem "elixir_advection_basic.jl (No errors)" setup=[Setup, TreeMesh1DAdvection] tags=[:tree_part1] begin
     @test_trixi_include(joinpath(EXAMPLES_DIR, "elixir_advection_basic.jl"),
                         analysis_callback=AnalysisCallback(semi, interval = 42,
