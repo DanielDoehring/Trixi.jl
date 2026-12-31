@@ -109,6 +109,7 @@
 #                                            expected_order=1)
 # ````
 # This controller is for instance used in
+# [`elixir_euler_shu_osher_amr_mra.jl`](https://github.com/trixi-framework/Trixi.jl/blob/main/examples/tree_1d_dgsem/elixir_euler_shu_osher_amr_mra.jl) and
 # [`elixir_euler_NACA0012airfoil_mach085_amr_mra.jl`](https://github.com/trixi-framework/Trixi.jl/blob/main/examples/p4est_2d_dgsem/elixir_euler_NACA0012airfoil_mach085_amr_mra.jl).
 
 # ### Callback

@@ -491,8 +491,8 @@ end
 
 @testitem "TreeMesh1D Euler: elixir_euler_shu_osher_amr_mra.jl" setup=[Setup, TreeMesh1DEuler] tags=[:tree_part1] begin
     @test_trixi_include(joinpath(EXAMPLES_DIR, "elixir_euler_shu_osher_amr_mra.jl"),
-                        l2=[0.0, 0.0, 0.0],
-                        linf=[0.0, 0.0, 0.0],
+                        l2=[0.7691730806794443, 2.7261871105780826, 9.853538888029378],
+                        linf=[3.5514592767340596, 11.916187672701536, 40.296525289578575],
                         tspan=(0.0, 0.2))
     # Ensure that we do not have excessive memory allocations
     # (e.g., from type instabilities)
