@@ -20,6 +20,256 @@ end
     @test maximum(abs, du_ode) < 100 * eps(eltype(du_ode))
 end
 
+@testitem "P4estMesh2D: IndicatorMultiresolution" setup=[Setup, P4estMesh2D] tags=[:p4est_part1] begin
+    equations = LinearScalarAdvectionEquation2D(1.0, 1.0)
+    polydeg = 3
+    solver = DGSEM(; polydeg, surface_flux = flux_lax_friedrichs)
+
+    mapping_affine(xi, eta) = SVector(1.5 * xi + 0.3 * eta, 0.2 * xi + 0.8 * eta)
+    function mapping_curved(xi, eta)
+        return SVector(xi + 0.1 * sinpi(xi) * cospi(eta),
+                       eta + 0.1 * cospi(xi) * sinpi(eta))
+    end
+
+    # Refine the lower left element of each tree up to level 4 to get hanging nodes and
+    # refined cells whose children are both elements and cells that have been refined further
+    function refine_fn(p4est, which_tree, quadrant)
+        quadrant_obj = unsafe_load(quadrant)
+        return Cint(quadrant_obj.x == 0 && quadrant_obj.y == 0 && quadrant_obj.level < 4)
+    end
+    refine_fn_c = @cfunction(refine_fn, Cint,
+                             (Ptr{Trixi.p4est_t}, Ptr{Trixi.p4est_topidx_t},
+                              Ptr{Trixi.p4est_quadrant_t}))
+
+    function compute_details(initial_condition, mapping; initial_refinement_level = 1,
+                             refine_locally = true, kwargs...)
+        mesh = P4estMesh((2, 2); polydeg, mapping, initial_refinement_level,
+                         periodicity = false)
+        if refine_locally
+            Trixi.refine_p4est!(mesh.p4est, true, refine_fn_c, C_NULL)
+        end
+        boundary_conditions = BoundaryConditionDirichlet(initial_condition)
+        semi = SemidiscretizationHyperbolic(mesh, equations, initial_condition, solver;
+                                            boundary_conditions)
+        indicator = IndicatorMultiresolution(semi; kwargs...)
+        u_ode = compute_coefficients(0.0, semi)
+        GC.@preserve u_ode begin
+            u = Trixi.wrap_array(u_ode, semi)
+            indicator(u, Trixi.mesh_equations_solver_cache(semi)...)
+        end
+        return indicator.cache
+    end
+
+    # The details of polynomials vanish if they can be represented on all refined cells
+    cubic(x, t, equations) = SVector(1 + x[1] - 2 * x[1] * x[2]^2 + x[2]^3)
+    cache = compute_details(cubic, mapping_affine)
+    @test maximum(cache.detail_norms) < 1.0e-13
+    @test maximum(cache.alpha) == maximum(cache.detail_norms)
+
+    # All refined cells are considered, not only the parent cells of the elements
+    @test sort(unique(cache.family_levels)) == 0:3
+    @test sum(cache.family_volumes[cache.family_levels .== 0]) ≈ 4 * (1.5 * 0.8 - 0.3 * 0.2)
+
+    # On curved elements, this holds for constants and polynomials used for the geometry
+    for initial_condition in ((x, t, equations) -> SVector(2.0),
+                              (x, t, equations) -> SVector(x[1]),
+                              (x, t, equations) -> SVector(x[2]))
+        cache = compute_details(initial_condition, mapping_curved)
+        @test maximum(cache.detail_norms) < 1.0e-13
+    end
+
+    # The details decrease with the optimal order where the solution is smooth
+    # and do not decrease at discontinuities
+    smooth(x, t, equations) = SVector(2 + sinpi(x[1]) * cospi(x[2]))
+    norms_smooth = map((4, 5)) do initial_refinement_level
+        cache = compute_details(smooth, mapping_curved; initial_refinement_level,
+                                refine_locally = false)
+        maximum(cache.alpha)
+    end
+    @test isapprox(log2(norms_smooth[1] / norms_smooth[2]), polydeg + 1, atol = 0.2)
+    jump(x, t, equations) = SVector(x[1] + 0.4 * x[2] < 0.1 ? 1.0 : 2.0)
+    norms_jump = map((4, 5)) do initial_refinement_level
+        cache = compute_details(jump, mapping_curved; initial_refinement_level,
+                                refine_locally = false)
+        maximum(cache.alpha)
+    end
+    @test isapprox(norms_jump[1], norms_jump[2], rtol = 0.2)
+
+    # The scaled norms do not depend on the units of the variables
+    norms = compute_details(smooth, mapping_curved).detail_norms
+    smooth_scaled(x, t, equations) = 1000 * smooth(x, t, equations)
+    @test compute_details(smooth_scaled, mapping_curved).detail_norms ≈ norms
+    zero_solution(x, t, equations) = SVector(0.0)
+    @test all(iszero, compute_details(zero_solution, mapping_curved).detail_norms)
+
+    # User-defined reference values, for scalar and vector-valued indicator variables
+    norms_1 = compute_details(smooth, mapping_curved; reference_values = 1).detail_norms
+    for (variable, reference_values) in ((first, 2.0), (cons2cons, (2.0,)),
+                                         (cons2cons, [2.0]))
+        cache = compute_details(smooth, mapping_curved; variable, reference_values)
+        @test 2 * cache.detail_norms ≈ norms_1
+    end
+    @test_throws ArgumentError compute_details(smooth, mapping_curved;
+                                               reference_values = -1.0)
+
+    # Unsupported meshes
+    mesh = TreeMesh((-1.0, -1.0), (1.0, 1.0); initial_refinement_level = 2,
+                    periodicity = true)
+    semi = SemidiscretizationHyperbolic(mesh, equations, smooth, solver;
+                                        boundary_conditions = boundary_condition_periodic)
+    @test_throws ArgumentError IndicatorMultiresolution(semi)
+end
+
+@testitem "P4estMesh2D: ControllerMultiresolution" setup=[Setup, P4estMesh2D] tags=[:p4est_part1] begin
+    equations = LinearScalarAdvectionEquation2D(1.0, 1.0)
+    polydeg = 3
+    solver = DGSEM(; polydeg, surface_flux = flux_lax_friedrichs)
+
+    # The domain [0, 3]^2 consists of nine trees.
+    # The solution is not constant only in the cell [1, 1.5]^2 on level 1.
+    initial_condition(x, t, equations) = SVector(maximum(abs, x .- 1.25) < 0.2 ? 2.0 : 1.0)
+    is_significant(x) = all(1 .< x .< 1.5)
+
+    # Refine only this cell
+    function refine_fn(p4est, which_tree, quadrant)
+        quadrant_obj = unsafe_load(quadrant)
+        return Cint(which_tree == 4 && quadrant_obj.x == 0 && quadrant_obj.y == 0 &&
+                    quadrant_obj.level == 1)
+    end
+    refine_fn_c = @cfunction(refine_fn, Cint,
+                             (Ptr{Trixi.p4est_t}, Ptr{Trixi.p4est_topidx_t},
+                              Ptr{Trixi.p4est_quadrant_t}))
+
+    function create_semi(initial_refinement_level; refine_locally = false)
+        mesh = P4estMesh((3, 3); polydeg = 1, initial_refinement_level,
+                         coordinates_min = (0.0, 0.0), coordinates_max = (3.0, 3.0),
+                         periodicity = false)
+        if refine_locally
+            Trixi.refine_p4est!(mesh.p4est, false, refine_fn_c, C_NULL)
+        end
+        boundary_conditions = BoundaryConditionDirichlet(initial_condition)
+        return SemidiscretizationHyperbolic(mesh, equations, initial_condition, solver;
+                                            boundary_conditions)
+    end
+
+    # Check the controller values of all elements given their midpoints
+    function check_values(expected_value, semi; iter = 1, kwargs...)
+        controller = ControllerMultiresolution(semi, IndicatorMultiresolution(semi);
+                                               kwargs...)
+        u_ode = compute_coefficients(0.0, semi)
+        values = GC.@preserve u_ode begin
+            u = Trixi.wrap_array(u_ode, semi)
+            controller(u, Trixi.mesh_equations_solver_cache(semi)...; iter)
+        end
+        (; node_coordinates) = semi.cache.elements
+        return all(eachindex(values)) do element
+            x = SVector(ntuple(d -> sum(node_coordinates[d, :, :, element]) / 16, 2))
+            values[element] == expected_value(x)
+        end
+    end
+
+    semi = create_semi(2)
+    # Refine the children of the cell with significant details.
+    # Its neighbors sharing a face and all other cells in the same tree stay refined.
+    @test check_values(semi; max_level = 3, expected_order = 1) do x
+        is_significant(x) && return 1
+        stays_refined = (all(1 .< x .< 2) || (0.5 < x[1] < 1 && 1 < x[2] < 1.5) ||
+                         (0.5 < x[2] < 1 && 1 < x[1] < 1.5))
+        return stays_refined ? 0 : -1
+    end
+    # Without predicting details on finer levels, only the neighbors are protected
+    function protects_neighbors(x)
+        distance = abs.(x .- 1.25)
+        return minimum(distance) < 0.25 && maximum(distance) < 0.75 ? 0 : -1
+    end
+    @test check_values(protects_neighbors, semi; max_level = 3, expected_order = 1,
+                       refinement_factor = 1000)
+    # This prediction is not required for the initial condition
+    @test check_values(semi; iter = 0, max_level = 3, expected_order = 1,
+                       refinement_factor = 1000) do x
+        is_significant(x) && return 1
+        return all(1 .< x .< 2) ? 0 : protects_neighbors(x)
+    end
+    # Everything is coarsened if the details are negligible
+    @test check_values(x -> -1, semi; max_level = 3, threshold_constant = 1.0e6)
+    # Bounds of the refinement level
+    @test check_values(x -> -1, semi; max_level = 1)
+    @test check_values(x -> 1, semi; base_level = 3, max_level = 3)
+    @test check_values(x -> 1, create_semi(0); max_level = 3)
+
+    # At hanging nodes, large elements are refined if their neighbors are significant
+    semi = create_semi(1; refine_locally = true)
+    @test Trixi.nmortars(semi.solver, semi.cache) == 4
+    @test check_values(semi; max_level = 3, expected_order = 1,
+                       refinement_factor = 1000) do x
+        return !is_significant(x) && protects_neighbors(x) == 0 ? 1 : 0
+    end
+
+    # The default parameters are based on the polynomial degree
+    controller = ControllerMultiresolution(semi, IndicatorMultiresolution(semi);
+                                           max_level = 3)
+    @test controller.expected_order == polydeg + 1
+    @test controller.refinement_factor == 2^(polydeg + 2)
+
+    # The mesh becomes stationary if the solution does not change
+    amr_callback = AMRCallback(semi, controller; interval = 1).affect!
+    u_ode = compute_coefficients(0.0, semi)
+    has_changed = map(1:6) do iter
+        amr_callback(u_ode, Trixi.mesh_equations_solver_cache(semi)..., semi, 0.0, iter)
+    end
+    @test first(has_changed)
+    @test !last(has_changed)
+
+    @test_throws ArgumentError ControllerMultiresolution(semi, controller.indicator;
+                                                         base_level = 0, max_level = 3)
+    @test_throws ArgumentError ControllerMultiresolution(semi, controller.indicator;
+                                                         base_level = 3, max_level = 2)
+    @test_throws ArgumentError ControllerMultiresolution(semi, controller.indicator;
+                                                         max_level = 3,
+                                                         refinement_factor = 0.5)
+end
+
+@testitem "P4estMesh2D: multiresolution AMR of a smooth solution" setup=[Setup, P4estMesh2D] tags=[:p4est_part1] begin
+    using OrdinaryDiffEqLowStorageRK: solve, CarpenterKennedy2N54
+
+    equations = LinearScalarAdvectionEquation2D(1.0, 1.0)
+    function initial_condition(x, t, equations)
+        x_shifted = mod.(x .- t .+ 1, 2) .- 1
+        return SVector(1 + exp(-40 * sum(abs2, x_shifted)))
+    end
+    function mapping(xi, eta)
+        return SVector(xi + 0.08 * sinpi(xi) * cospi(eta),
+                       eta + 0.08 * cospi(xi) * sinpi(eta))
+    end
+    solver = DGSEM(polydeg = 3, surface_flux = flux_lax_friedrichs)
+    max_level = 3
+
+    function run_simulation(; adaptive)
+        # The Jacobian must be a polynomial of degree 3 to preserve constants with AMR
+        mesh = P4estMesh((4, 4); polydeg = 2, mapping, periodicity = true,
+                         initial_refinement_level = adaptive ? 1 : max_level)
+        semi = SemidiscretizationHyperbolic(mesh, equations, initial_condition, solver;
+                                            boundary_conditions = boundary_condition_periodic)
+        analysis_callback = AnalysisCallback(semi; interval = 10_000)
+        callbacks = CallbackSet(analysis_callback, StepsizeCallback(cfl = 1.2))
+        if adaptive
+            controller = ControllerMultiresolution(semi, IndicatorMultiresolution(semi);
+                                                   max_level)
+            callbacks = CallbackSet(callbacks, AMRCallback(semi, controller; interval = 5))
+        end
+        sol = solve(semidiscretize(semi, (0.0, 1.0)),
+                    CarpenterKennedy2N54(williamson_condition = false);
+                    dt = 1, ode_default_options()..., callback = callbacks)
+        return analysis_callback(sol).l2[1], Trixi.ncells(mesh)
+    end
+
+    # The error is the same as on a uniform mesh with much fewer elements
+    error_uniform, n_cells_uniform = run_simulation(adaptive = false)
+    error_adaptive, n_cells_adaptive = run_simulation(adaptive = true)
+    @test isapprox(error_adaptive, error_uniform, rtol = 0.05)
+    @test n_cells_adaptive < 0.4 * n_cells_uniform
+end
+
 @testitem "P4estMesh2D: elixir_advection_basic.jl" setup=[Setup, P4estMesh2D] tags=[:p4est_part1] begin
     @test_trixi_include(joinpath(EXAMPLES_DIR, "elixir_advection_basic.jl"),
                         # Expected errors are exactly the same as with TreeMesh!
