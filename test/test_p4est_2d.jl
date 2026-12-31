@@ -38,7 +38,7 @@ end
         return Cint(quadrant_obj.x == 0 && quadrant_obj.y == 0 && quadrant_obj.level < 4)
     end
     refine_fn_c = @cfunction(refine_fn, Cint,
-                             (Ptr{Trixi.p4est_t}, Ptr{Trixi.p4est_topidx_t},
+                             (Ptr{Trixi.p4est_t}, Trixi.p4est_topidx_t,
                               Ptr{Trixi.p4est_quadrant_t}))
 
     function compute_details(initial_condition, mapping; initial_refinement_level = 1,
@@ -84,9 +84,9 @@ end
     norms_smooth = map((4, 5)) do initial_refinement_level
         cache = compute_details(smooth, mapping_curved; initial_refinement_level,
                                 refine_locally = false)
-        maximum(cache.alpha)
+        sqrt(sum(abs2, cache.alpha) / length(cache.alpha))
     end
-    @test isapprox(log2(norms_smooth[1] / norms_smooth[2]), polydeg + 1, atol = 0.2)
+    @test isapprox(log2(norms_smooth[1] / norms_smooth[2]), polydeg + 1, atol = 0.1)
     jump(x, t, equations) = SVector(x[1] + 0.4 * x[2] < 0.1 ? 1.0 : 2.0)
     norms_jump = map((4, 5)) do initial_refinement_level
         cache = compute_details(jump, mapping_curved; initial_refinement_level,
@@ -95,22 +95,35 @@ end
     end
     @test isapprox(norms_jump[1], norms_jump[2], rtol = 0.2)
 
-    # The scaled norms do not depend on the units of the variables
+    # The norms are scaled by the reference values, which are one by default,
+    # or by the mean value if it is larger.
+    # Here, the mean value is approximately two.
     norms = compute_details(smooth, mapping_curved).detail_norms
-    smooth_scaled(x, t, equations) = 1000 * smooth(x, t, equations)
-    @test compute_details(smooth_scaled, mapping_curved).detail_norms ≈ norms
-    zero_solution(x, t, equations) = SVector(0.0)
-    @test all(iszero, compute_details(zero_solution, mapping_curved).detail_norms)
+    smooth_large(x, t, equations) = 1000 * smooth(x, t, equations)
+    smooth_small(x, t, equations) = smooth(x, t, equations) / 1000
+    @test compute_details(smooth_large, mapping_curved).detail_norms ≈ norms
+    norms_small = compute_details(smooth_small, mapping_curved).detail_norms
+    @test isapprox(norms_small, 0.002 * norms, rtol = 0.05)
 
-    # User-defined reference values, for scalar and vector-valued indicator variables
-    norms_1 = compute_details(smooth, mapping_curved; reference_values = 1).detail_norms
-    for (variable, reference_values) in ((first, 2.0), (cons2cons, (2.0,)),
-                                         (cons2cons, [2.0]))
-        cache = compute_details(smooth, mapping_curved; variable, reference_values)
-        @test 2 * cache.detail_norms ≈ norms_1
+    # Scalar and vector-valued indicator variables
+    for (variable, reference_values) in ((first, 0.001), (cons2cons, (0.001,)),
+                                         (cons2cons, [0.001]))
+        cache = compute_details(smooth_small, mapping_curved; variable, reference_values)
+        @test cache.detail_norms ≈ norms
     end
     @test_throws ArgumentError compute_details(smooth, mapping_curved;
                                                reference_values = -1.0)
+
+    # Without reference values, the scaled norms do not depend on the units of the variables
+    reference_values = nothing
+    norms = compute_details(smooth, mapping_curved; reference_values).detail_norms
+    for initial_condition in (smooth_large, smooth_small)
+        cache = compute_details(initial_condition, mapping_curved; reference_values)
+        @test cache.detail_norms ≈ norms
+    end
+    zero_solution(x, t, equations) = SVector(0.0)
+    cache = compute_details(zero_solution, mapping_curved; reference_values)
+    @test all(iszero, cache.detail_norms)
 
     # Unsupported meshes
     mesh = TreeMesh((-1.0, -1.0), (1.0, 1.0); initial_refinement_level = 2,
@@ -137,7 +150,7 @@ end
                     quadrant_obj.level == 1)
     end
     refine_fn_c = @cfunction(refine_fn, Cint,
-                             (Ptr{Trixi.p4est_t}, Ptr{Trixi.p4est_topidx_t},
+                             (Ptr{Trixi.p4est_t}, Trixi.p4est_topidx_t,
                               Ptr{Trixi.p4est_quadrant_t}))
 
     function create_semi(initial_refinement_level; refine_locally = false)
@@ -1368,6 +1381,31 @@ end
 
     @test isapprox(lift, 0.029094009322876882, atol = 1e-13)
     @test isapprox(drag, 0.13579200776643238, atol = 1e-13)
+end
+
+@testitem "P4estMesh2D: elixir_euler_NACA0012airfoil_mach085_amr_mra.jl" setup=[
+    Setup,
+    P4estMesh2D
+] tags=[:p4est_part1] begin
+    @test_trixi_include(joinpath(EXAMPLES_DIR,
+                                 "elixir_euler_NACA0012airfoil_mach085_amr_mra.jl"),
+                        l2=[
+                            1.0700663711232535e-6, 1.3354116933607079e-5,
+                            2.0621506650109864e-5, 0.0012505237691247174
+                        ],
+                        linf=[
+                            0.002853873166682841, 0.057984436240606674,
+                            0.04954671752257434, 3.5331753827246177
+                        ],
+                        # Use a small threshold since the shocks have not developed yet
+                        threshold_constant=1.0e-3, max_level=3,
+                        amr_interval=2, tspan=(0.0, 0.0002))
+    # Ensure that we do not have excessive memory allocations
+    # (e.g., from type instabilities)
+    @test_allocations(Trixi.rhs_hyperbolic!, semi, sol, 1000)
+
+    # The mesh with 4 * 728 elements on level 1 is refined only locally
+    @test 4 * 728 < Trixi.ncells(mesh) < 16 * 728
 end
 
 @testitem "P4estMesh2D: elixir_euler_blast_wave_pure_fv.jl" setup=[Setup, P4estMesh2D] tags=[:p4est_part1] begin

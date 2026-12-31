@@ -874,6 +874,19 @@ end
     indicator_max = IndicatorMax("variable", (; cache = nothing))
     @test_nowarn show(stdout, indicator_max)
 
+    indicator_multiresolution = IndicatorMultiresolution("variable", 1,
+                                                         (; cache = nothing))
+    controller_multiresolution = ControllerMultiresolution(1, 3, 1.0, 4.0, 32.0,
+                                                           indicator_multiresolution,
+                                                           "cache")
+    for object in (indicator_multiresolution, controller_multiresolution)
+        @test_nowarn show(stdout, object)
+        for compact in (true, false)
+            @test_nowarn show(IOContext(IOBuffer(), :compact => compact),
+                              MIME"text/plain"(), object)
+        end
+    end
+
     indicator_entropy_correction = IndicatorEntropyCorrection(CompressibleEulerEquations1D(1.4),
                                                               LobattoLegendreBasis(3))
     @test_nowarn show(stdout, indicator_entropy_correction)
