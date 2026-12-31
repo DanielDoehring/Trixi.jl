@@ -103,6 +103,7 @@
 # proportional to the error of a uniform mesh with refinement level `max_level`.
 # By default, the solution is assumed to be smooth.
 # If it contains discontinuities, set the `expected_order` of accuracy to one.
+# If moving shocks are not always resolved on the `max_level`, decrease the `threshold_constant`.
 # ````julia
 # amr_controller = ControllerMultiresolution(semi, amr_indicator;
 #                                            base_level=1, max_level=4,

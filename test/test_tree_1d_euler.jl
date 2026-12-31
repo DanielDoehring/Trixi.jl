@@ -489,7 +489,10 @@ end
                       volume_integral)
 end
 
-@testitem "TreeMesh1D Euler: elixir_euler_shu_osher_amr_mra.jl" setup=[Setup, TreeMesh1DEuler] tags=[:tree_part1] begin
+@testitem "TreeMesh1D Euler: elixir_euler_shu_osher_amr_mra.jl" setup=[
+    Setup,
+    TreeMesh1DEuler
+] tags=[:tree_part1] begin
     @test_trixi_include(joinpath(EXAMPLES_DIR, "elixir_euler_shu_osher_amr_mra.jl"),
                         l2=[0.7691730806794443, 2.7261871105780826, 9.853538888029378],
                         linf=[3.5514592767340596, 11.916187672701536, 40.296525289578575],
