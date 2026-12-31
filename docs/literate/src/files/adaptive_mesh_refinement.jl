@@ -55,7 +55,8 @@
 # [Gerhard et al. (2022)](https://doi.org/10.1007/s42967-020-00101-6).
 # It measures the information that would be lost if elements were coarsened.
 # This indicator requires the `ControllerMultiresolution` described below and
-# is currently only available for two-dimensional `P4estMesh`es.
+# is currently only available for one-dimensional `TreeMesh`es and
+# two-dimensional `P4estMesh`es.
 # ````julia
 # amr_indicator = IndicatorMultiresolution(semi, variable=variable)
 # ````
