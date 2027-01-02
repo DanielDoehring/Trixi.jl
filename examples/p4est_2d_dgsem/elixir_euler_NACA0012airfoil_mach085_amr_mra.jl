@@ -133,5 +133,5 @@ callbacks = CallbackSet(summary_callback,
 # run the simulation
 
 sol = solve(ode, SSPRK43(thread = Trixi.Threaded());
-            dt = 1e-6, # solve needs some value here but it will be overwritten by the stepsize_callback
+            dt = 1e-6, # initial time step, which is adapted by the error-based step size control
             ode_default_options()..., callback = callbacks);
