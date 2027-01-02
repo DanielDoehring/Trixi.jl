@@ -1309,7 +1309,7 @@ end
 @doc raw"""
     ControllerMultiresolution(semi, indicator::IndicatorMultiresolution;
                               base_level = 1, max_level,
-                              threshold_constant = 1.0,
+                              c_threshold = 1.0,
                               expected_order = polydeg + 1,
                               refinement_factor = 2^(1 + expected_order))
 
@@ -1323,7 +1323,7 @@ norm is larger than the threshold
 \qquad
 h_\lambda = |V_\lambda|^{1/d}, \quad h_L = 2^{\ell - L} h_\lambda,
 ```
-where ``L`` is the `max_level`, ``C`` is the `threshold_constant`, and ``\gamma`` is the `expected_order`.
+where ``L`` is the `max_level`, ``C`` is the `c_threshold`, and ``\gamma`` is the `expected_order`.
 Thus, ``h_L`` is the size of the cells that would be obtained by refining ``V_\lambda`` uniformly up to the `max_level`,
 and the details need to be smaller on coarser levels to be neglected.
 
@@ -1346,8 +1346,9 @@ The parameters should be chosen as follows.
   with refinement level `max_level`. The default is the optimal order `polydeg + 1` for smooth
   solutions, where `polydeg` is the polynomial degree of the solver used by `semi`.
   The order for solutions with discontinuities is at most one for all polynomial degrees.
-  Thus, use `expected_order = 1` in this case to avoid refining more than necessary.
-- `threshold_constant` can be decreased to refine more and increased to refine less.
+  Thus, use `expected_order = 1` in this case to avoid refining more than necessary,
+  see also the recommendation below.
+- `c_threshold` can be decreased to refine more and increased to refine less.
   If it is too large, moving shocks are not always resolved on the `max_level`, in particular
   for `expected_order = 1`. In this case, use a smaller value, e.g., `0.1`.
   If the solution contains weak discontinuities, it should be of the order of their strength
@@ -1363,6 +1364,22 @@ The parameters should be chosen as follows.
 When the initial condition is adapted (see [`AMRCallback`](@ref)), a `refinement_factor` of one
 is used, i.e., the children of all cells with significant details are refined.
 
+!!! tip "Recommended parameters for solutions with shocks"
+    For nontrivial simulations with shocks, e.g., the transonic flow over an airfoil,
+    use `expected_order = 1` and adjust the resolution with `c_threshold`.
+    The default `expected_order = polydeg + 1` is only recommended if the whole solution is smooth.
+    Otherwise, smooth regions are refined although the error is dominated by the discontinuities.
+    Moreover, the thresholds depend more strongly on the cell size for higher orders, which
+    is a disadvantage for meshes with cells of very different sizes.
+
+    1. Start with `expected_order = 1` and `c_threshold = 1`, and choose the `reference_values` of the
+       `indicator` according to the problem, e.g., as the freestream state.
+    2. Check that the shocks are always resolved on the `max_level` and that weaker features of
+       interest are refined. Otherwise, reduce `c_threshold`, e.g., to `0.3` and then `0.1`.
+    3. Compare the quantities of interest, e.g., lift and drag coefficients, for two values of
+       `c_threshold`. If they barely change, the larger value is sufficient.
+    4. Increase the `max_level` with the same `c_threshold` to check the discretization error.
+
 ## References
 
 - Gerhard, Müller, Sikstel (2022)
@@ -1372,7 +1389,7 @@ is used, i.e., the children of all cells with significant details are refined.
 struct ControllerMultiresolution{RealT <: Real, Indicator, Cache} <: AbstractController
     base_level::Int
     max_level::Int
-    threshold_constant::RealT
+    c_threshold::RealT
     expected_order::RealT
     refinement_factor::RealT
     indicator::Indicator
@@ -1381,7 +1398,7 @@ end
 
 function ControllerMultiresolution(semi, indicator::IndicatorMultiresolution;
                                    base_level = 1, max_level,
-                                   threshold_constant = 1.0,
+                                   c_threshold = 1.0,
                                    expected_order = polydeg(mesh_equations_solver_cache(semi)[3]) +
                                                     1,
                                    refinement_factor = 2^(1 + expected_order))
@@ -1400,7 +1417,7 @@ function ControllerMultiresolution(semi, indicator::IndicatorMultiresolution;
              is_significant = Vector{Bool}(), stays_refined = Vector{Bool}())
     return ControllerMultiresolution{real(solver), typeof(indicator), typeof(cache)}(base_level,
                                                                                      max_level,
-                                                                                     threshold_constant,
+                                                                                     c_threshold,
                                                                                      expected_order,
                                                                                      refinement_factor,
                                                                                      indicator,
@@ -1414,7 +1431,7 @@ function Base.show(io::IO, controller::ControllerMultiresolution)
     print(io, controller.indicator)
     print(io, ", base_level=", controller.base_level)
     print(io, ", max_level=", controller.max_level)
-    print(io, ", threshold_constant=", controller.threshold_constant)
+    print(io, ", c_threshold=", controller.c_threshold)
     print(io, ", expected_order=", controller.expected_order)
     print(io, ", refinement_factor=", controller.refinement_factor)
     print(io, ")")
@@ -1433,7 +1450,7 @@ function Base.show(io::IO, mime::MIME"text/plain",
         show(increment_indent(io), mime, controller.indicator)
         summary_line(io, "base_level", controller.base_level)
         summary_line(io, "max_level", controller.max_level)
-        summary_line(io, "threshold_constant", controller.threshold_constant)
+        summary_line(io, "c_threshold", controller.c_threshold)
         summary_line(io, "expected_order", controller.expected_order)
         summary_line(io, "refinement_factor", controller.refinement_factor)
         summary_footer(io)
@@ -1451,16 +1468,16 @@ function get_element_variables_controller!(element_variables, u, mesh, equations
                                             amr_callback)
 end
 
-# Threshold for the details of a refined cell on `level` with the given `volume`
+# Threshold (eps_{lambda, L}) for the details of a refined cell (index lambda) on `level` with the given `volume`
 @inline function calc_threshold(controller::ControllerMultiresolution, level, volume,
                                 mesh)
-    @unpack max_level, threshold_constant, expected_order = controller
-    RealT = typeof(threshold_constant)
+    @unpack max_level, c_threshold, expected_order = controller
+    RealT = typeof(c_threshold)
 
     h = volume^inv(convert(RealT, ndims(mesh)))
     h_finest = h * convert(RealT, 2)^(level - max_level)
 
-    return threshold_constant * h_finest^(1 + expected_order) / h
+    return c_threshold * h_finest^(1 + expected_order) / h
 end
 
 # Refine the neighbors of all cells with significant details on the same level or

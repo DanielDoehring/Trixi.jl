@@ -80,7 +80,7 @@ amr_indicator = IndicatorMultiresolution(semi, variable = Trixi.density)
 # such that the moving shock is always resolved on the finest level.
 amr_controller = ControllerMultiresolution(semi, amr_indicator,
                                            base_level = 3, max_level = 8,
-                                           threshold_constant = 0.1,
+                                           c_threshold = 0.1,
                                            expected_order = 1)
 amr_callback = AMRCallback(semi, amr_controller,
                            interval = 5,

@@ -154,7 +154,7 @@ end
         semi = SemidiscretizationHyperbolic(mesh, equations, initial_condition, solver;
                                             boundary_conditions)
         controller = ControllerMultiresolution(semi, IndicatorMultiresolution(semi);
-                                               max_level = 5, threshold_constant = 0.1,
+                                               max_level = 5, c_threshold = 0.1,
                                                expected_order = 1, kwargs...)
         u_ode = compute_coefficients(0.0, semi)
         values = GC.@preserve u_ode begin

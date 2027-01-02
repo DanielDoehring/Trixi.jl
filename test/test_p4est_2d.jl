@@ -204,7 +204,7 @@ end
         return all(1 .< x .< 2) ? 0 : protects_neighbors(x)
     end
     # Everything is coarsened if the details are negligible
-    @test check_values(x -> -1, semi; max_level = 3, threshold_constant = 1.0e6)
+    @test check_values(x -> -1, semi; max_level = 3, c_threshold = 1.0e6)
     # Bounds of the refinement level
     @test check_values(x -> -1, semi; max_level = 1)
     @test check_values(x -> 1, semi; base_level = 3, max_level = 3)
@@ -1398,7 +1398,7 @@ end
                             0.04954671752257434, 3.5331753827246177
                         ],
                         # Use a small threshold since the shocks have not developed yet
-                        threshold_constant=1.0e-3, max_level=3,
+                        c_threshold=1.0e-3, max_level=3,
                         amr_interval=2, tspan=(0.0, 0.0002))
     # Ensure that we do not have excessive memory allocations
     # (e.g., from type instabilities)

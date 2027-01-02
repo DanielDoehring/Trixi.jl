@@ -115,7 +115,7 @@ amr_indicator = IndicatorMultiresolution(semi, variable = density,
 # The shocks limit the order of accuracy to one for all polynomial degrees
 amr_controller = ControllerMultiresolution(semi, amr_indicator,
                                            base_level = 1, max_level = 4,
-                                           threshold_constant = 1.0,
+                                           c_threshold = 1.0,
                                            expected_order = 1)
 
 amr_interval = 100
