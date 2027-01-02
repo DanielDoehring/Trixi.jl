@@ -1345,9 +1345,24 @@ The parameters should be chosen as follows.
   Then, the error introduced by coarsening is proportional to the discretization error of a uniform mesh
   with refinement level `max_level`. The default is the optimal order `polydeg + 1` for smooth
   solutions, where `polydeg` is the polynomial degree of the solver used by `semi`.
-  The order for solutions with discontinuities is at most one for all polynomial degrees.
-  Thus, use `expected_order = 1` in this case to avoid refining more than necessary,
-  see also the recommendation below.
+  This is a robust choice since it refines more than lower orders.
+
+  !!! tip "Recommended parameters for solutions with shocks"
+      The order for solutions with discontinuities is at most one for all polynomial degrees.
+      Thus, `expected_order = 1` is more efficient for nontrivial simulations with shocks, e.g.,
+      the transonic flow over an airfoil.
+      For higher orders, smooth regions are refined although the error is dominated by the discontinuities.
+      Moreover, the thresholds depend more strongly on the cell size for higher orders, which
+      is a disadvantage for meshes with cells of very different sizes.
+
+      1. Start with `expected_order = 1` and `c_threshold = 1`, and choose the `reference_values` of the
+         `indicator` according to the problem, e.g., as the freestream state.
+      2. Check that the shocks are always resolved on the `max_level` and that weaker features of
+         interest are refined. Otherwise, reduce `c_threshold`, e.g., to `0.3` and then `0.1`.
+      3. Compare the quantities of interest, e.g., lift and drag coefficients, for two values of
+         `c_threshold`. If they barely change, the larger value is sufficient.
+      4. Increase the `max_level` with the same `c_threshold` to check the discretization error.
+
 - `c_threshold` can be decreased to refine more and increased to refine less.
   If it is too large, moving shocks are not always resolved on the `max_level`, in particular
   for `expected_order = 1`. In this case, use a smaller value, e.g., `0.1`.
@@ -1357,28 +1372,12 @@ The parameters should be chosen as follows.
   Otherwise, multiply it by ``\ell^{-\gamma}`` for a characteristic length ``\ell``.
 - `refinement_factor` controls the refinement of cells that do not have children yet, e.g.,
   when a shock develops from smooth initial data. By default, the details are assumed to decrease
-  with the `expected_order` from one level to the next one. Gerhard, Müller, and Sikstel (2022) use
-  `2^(polydeg + 2)`, which agrees with the default for smooth solutions but refines less for
-  solutions with discontinuities.
+  with the `expected_order` from one level to the next one.
+  Gerhard, Müller, and Sikstel (2022) use `2^(polydeg + 2)` (see bullet point 3) on page 19/126),
+  which agrees with the default for `expected_order = polydeg + 1` but refines less for lower orders.
 
 When the initial condition is adapted (see [`AMRCallback`](@ref)), a `refinement_factor` of one
 is used, i.e., the children of all cells with significant details are refined.
-
-!!! tip "Recommended parameters for solutions with shocks"
-    For nontrivial simulations with shocks, e.g., the transonic flow over an airfoil,
-    use `expected_order = 1` and adjust the resolution with `c_threshold`.
-    The default `expected_order = polydeg + 1` is only recommended if the whole solution is smooth.
-    Otherwise, smooth regions are refined although the error is dominated by the discontinuities.
-    Moreover, the thresholds depend more strongly on the cell size for higher orders, which
-    is a disadvantage for meshes with cells of very different sizes.
-
-    1. Start with `expected_order = 1` and `c_threshold = 1`, and choose the `reference_values` of the
-       `indicator` according to the problem, e.g., as the freestream state.
-    2. Check that the shocks are always resolved on the `max_level` and that weaker features of
-       interest are refined. Otherwise, reduce `c_threshold`, e.g., to `0.3` and then `0.1`.
-    3. Compare the quantities of interest, e.g., lift and drag coefficients, for two values of
-       `c_threshold`. If they barely change, the larger value is sufficient.
-    4. Increase the `max_level` with the same `c_threshold` to check the discretization error.
 
 ## References
 
@@ -1477,7 +1476,9 @@ end
     h = volume^inv(convert(RealT, ndims(mesh)))
     h_finest = h * convert(RealT, 2)^(level - max_level)
 
-    return c_threshold * h_finest^(1 + expected_order) / h
+    # See Remark 1 in Gerhard, Müller, Sikstel (2022)
+    eps_L = c_threshold * h_finest^expected_order
+    return eps_L * h_finest / h
 end
 
 # Refine the neighbors of all cells with significant details on the same level or

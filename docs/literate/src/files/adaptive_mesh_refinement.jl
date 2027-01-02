@@ -102,7 +102,7 @@
 # Instead, the thresholds are chosen such that the error caused by coarsening is
 # proportional to the error of a uniform mesh with refinement level `max_level`.
 # By default, the solution is assumed to be smooth.
-# If it contains discontinuities, set the `expected_order` of accuracy to one.
+# If it contains discontinuities, setting the `expected_order` of accuracy to one is more efficient.
 # If moving shocks are not always resolved on the `max_level`, decrease the `c_threshold`.
 # ````julia
 # amr_controller = ControllerMultiresolution(semi, amr_indicator;

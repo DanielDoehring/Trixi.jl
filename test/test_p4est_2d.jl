@@ -221,6 +221,7 @@ end
     # The default parameters are based on the polynomial degree
     controller = ControllerMultiresolution(semi, IndicatorMultiresolution(semi);
                                            max_level = 3)
+    @test controller.c_threshold == 1
     @test controller.expected_order == polydeg + 1
     @test controller.refinement_factor == 2^(polydeg + 2)
 
