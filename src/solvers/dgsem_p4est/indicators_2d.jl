@@ -95,10 +95,12 @@ end
     volume = sum(volumes)
 
     # Project the solution to the parent cell.
-    # The matrices of the `adaptor` represent the exact L2 projection
-    # in reference coordinates.
+    # The matrices of the `adaptor` represent the exact L2 projection in reference coordinates.
     # Thus, the details vanish if the solution on the children is a
     # single polynomial of degree `polydeg(dg)` on the parent cell.
+    # On curved cells, this differs from the L2 projection in physical space, 
+    # which would weight the integrals with the Jacobian.
+    # However, the details of both projections vanish for the same solutions and their norms are equivalent.
     forward = (adaptor.forward_lower, adaptor.forward_upper)
     reverse = (adaptor.reverse_lower, adaptor.reverse_upper)
     fill!(u_parent, zero(eltype(u_parent)))
@@ -108,7 +110,11 @@ end
                                     view(u_children, :, :, :, child), u_tmp1)
     end
 
-    # Subtract the projected solution to get the details on the children
+    # Subtract the projected solution to get the details on the children.
+    # The solution on the children is in the space `S_{l+1}` of the finer level
+    # and its projection is in the space `S_l` of the parent level.
+    # Thus, the difference is the projection to the orthogonal complement `W_l`
+    # with `S_{l+1} = S_l + W_l`, and no (multiwavelet) basis of `W_l` is required.
     for child_j in 1:2, child_i in 1:2
         child = child_i + 2 * (child_j - 1)
         multiply_dimensionwise!(u_tmp2, forward[child_i], forward[child_j], u_parent,

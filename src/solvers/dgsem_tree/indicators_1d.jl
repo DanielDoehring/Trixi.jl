@@ -308,7 +308,11 @@ end
                             adaptor.reverse_lower, view(u_children, :, :, 1),
                             adaptor.reverse_upper, view(u_children, :, :, 2))
 
-    # Subtract the projected solution to get the details on the children
+    # Subtract the projected solution to get the details on the children.
+    # The solution on the children is in the space `S_{l+1}` of the finer level
+    # and its projection is in the space `S_l` of the parent level.
+    # Thus, the difference is the projection to the orthogonal complement `W_l`
+    # with `S_{l+1} = S_l + W_l`, and no (multiwavelet) basis of `W_l` is required.
     forward = (adaptor.forward_lower, adaptor.forward_upper)
     for child in 1:2
         multiply_dimensionwise!(u_tmp, forward[child], u_parent)
