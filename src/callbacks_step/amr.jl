@@ -1306,6 +1306,312 @@ function (controller::ControllerThreeLevelCombined)(u::AbstractArray{<:Any},
     return controller_value
 end
 
+@doc raw"""
+    ControllerMultiresolution(semi, indicator::IndicatorMultiresolution;
+                              base_level = 1, max_level,
+                              threshold_constant = 1.0,
+                              expected_order = polydeg + 1,
+                              refinement_factor = 2^(1 + expected_order))
+
+An AMR controller based on the details computed by an [`IndicatorMultiresolution`](@ref).
+It follows the thresholding and prediction strategies of Gerhard, Müller, and Sikstel (2022).
+
+The details of a refined cell ``V_\lambda`` on level ``\ell`` are *significant* if their scaled
+norm is larger than the threshold
+```math
+\varepsilon_\lambda = C \frac{h_L^{1 + \gamma}}{h_\lambda},
+\qquad
+h_\lambda = |V_\lambda|^{1/d}, \quad h_L = 2^{\ell - L} h_\lambda,
+```
+where ``L`` is the `max_level`, ``C`` is the `threshold_constant`, and ``\gamma`` is the `expected_order`.
+Thus, ``h_L`` is the size of the cells that would be obtained by refining ``V_\lambda`` uniformly up to the `max_level`,
+and the details need to be smaller on coarser levels to be neglected.
+
+A cell is refined or stays refined if at least one of the following
+conditions is satisfied.
+- The details of the cell or of one of its descendants are significant.
+- The details of a neighbor on the same level or of one of its descendants are significant,
+  since features of the solution can move to neighboring cells.
+- The scaled norm of the details of its parent cell is larger than
+  `refinement_factor` times the corresponding threshold.
+  Then, the details of the cell are expected to be significant, too.
+Otherwise, the children of the cell are coarsened.
+The levels of all elements are kept between `base_level` and `max_level`.
+
+The `base_level` must be at least one since there are no details on level 0.
+
+The parameters should be chosen as follows.
+- `expected_order` is the expected order of accuracy of the solution on a uniform mesh.
+  Then, the error introduced by coarsening is proportional to the discretization error of a uniform mesh
+  with refinement level `max_level`. The default is the optimal order `polydeg + 1` for smooth
+  solutions, where `polydeg` is the polynomial degree of the solver used by `semi`.
+  The order for solutions with discontinuities is at most one for all polynomial degrees.
+  Thus, use `expected_order = 1` in this case to avoid refining more than necessary.
+- `threshold_constant` can be decreased to refine more and increased to refine less.
+  If it is too large, moving shocks are not always resolved on the `max_level`, in particular
+  for `expected_order = 1`. In this case, use a smaller value, e.g., `0.1`.
+  If the solution contains weak discontinuities, it should be of the order of their strength
+  relative to the reference values used by the `indicator`.
+  The default assumes that the characteristic length of the problem is of order one.
+  Otherwise, multiply it by ``\ell^{-\gamma}`` for a characteristic length ``\ell``.
+- `refinement_factor` controls the refinement of cells that do not have children yet, e.g.,
+  when a shock develops from smooth initial data. By default, the details are assumed to decrease
+  with the `expected_order` from one level to the next one. Gerhard, Müller, and Sikstel (2022) use
+  `2^(polydeg + 2)`, which agrees with the default for smooth solutions but refines less for
+  solutions with discontinuities.
+
+When the initial condition is adapted (see [`AMRCallback`](@ref)), a `refinement_factor` of one
+is used, i.e., the children of all cells with significant details are refined.
+
+## References
+
+- Gerhard, Müller, Sikstel (2022)
+  "A Wavelet-Free Approach for Multiresolution-Based Grid Adaptation for Conservation Laws"
+  [DOI: 10.1007/s42967-020-00101-6](https://doi.org/10.1007/s42967-020-00101-6)
+"""
+struct ControllerMultiresolution{RealT <: Real, Indicator, Cache} <: AbstractController
+    base_level::Int
+    max_level::Int
+    threshold_constant::RealT
+    expected_order::RealT
+    refinement_factor::RealT
+    indicator::Indicator
+    cache::Cache
+end
+
+function ControllerMultiresolution(semi, indicator::IndicatorMultiresolution;
+                                   base_level = 1, max_level,
+                                   threshold_constant = 1.0,
+                                   expected_order = polydeg(mesh_equations_solver_cache(semi)[3]) +
+                                                    1,
+                                   refinement_factor = 2^(1 + expected_order))
+    if base_level < 1
+        throw(ArgumentError("`base_level` must be at least 1 since there are no details on level 0 (provided `base_level = $base_level`)"))
+    end
+    if max_level < base_level
+        throw(ArgumentError("`max_level` must not be smaller than `base_level` (provided `max_level = $max_level`, `base_level = $base_level`)"))
+    end
+    if refinement_factor < 1
+        throw(ArgumentError("`refinement_factor` must be at least 1 (provided `refinement_factor = $refinement_factor`)"))
+    end
+
+    _, _, solver, _ = mesh_equations_solver_cache(semi)
+    cache = (; create_cache_amr_controller(semi)...,
+             is_significant = Vector{Bool}(), stays_refined = Vector{Bool}())
+    return ControllerMultiresolution{real(solver), typeof(indicator), typeof(cache)}(base_level,
+                                                                                     max_level,
+                                                                                     threshold_constant,
+                                                                                     expected_order,
+                                                                                     refinement_factor,
+                                                                                     indicator,
+                                                                                     cache)
+end
+
+function Base.show(io::IO, controller::ControllerMultiresolution)
+    @nospecialize controller # reduce precompilation time
+
+    print(io, "ControllerMultiresolution(")
+    print(io, controller.indicator)
+    print(io, ", base_level=", controller.base_level)
+    print(io, ", max_level=", controller.max_level)
+    print(io, ", threshold_constant=", controller.threshold_constant)
+    print(io, ", expected_order=", controller.expected_order)
+    print(io, ", refinement_factor=", controller.refinement_factor)
+    print(io, ")")
+    return nothing
+end
+
+function Base.show(io::IO, mime::MIME"text/plain",
+                   controller::ControllerMultiresolution)
+    @nospecialize controller # reduce precompilation time
+
+    if get(io, :compact, false)
+        show(io, controller)
+    else
+        summary_header(io, "ControllerMultiresolution")
+        summary_line(io, "indicator", controller.indicator |> typeof |> nameof)
+        show(increment_indent(io), mime, controller.indicator)
+        summary_line(io, "base_level", controller.base_level)
+        summary_line(io, "max_level", controller.max_level)
+        summary_line(io, "threshold_constant", controller.threshold_constant)
+        summary_line(io, "expected_order", controller.expected_order)
+        summary_line(io, "refinement_factor", controller.refinement_factor)
+        summary_footer(io)
+    end
+end
+
+function get_element_variables_controller!(element_variables, u, mesh, equations,
+                                           solver, cache,
+                                           controller::ControllerMultiresolution,
+                                           amr_callback::AMRCallback;
+                                           kwargs...)
+    # call the indicator to get up-to-date values for IO
+    controller.indicator(u, mesh, equations, solver, cache; kwargs...)
+    return get_element_variables_indicator!(element_variables, controller.indicator,
+                                            amr_callback)
+end
+
+# Threshold for the details of a refined cell on `level` with the given `volume`
+@inline function calc_threshold(controller::ControllerMultiresolution, level, volume,
+                                mesh)
+    @unpack max_level, threshold_constant, expected_order = controller
+    RealT = typeof(threshold_constant)
+
+    h = volume^inv(convert(RealT, ndims(mesh)))
+    h_finest = h * convert(RealT, 2)^(level - max_level)
+
+    return threshold_constant * h_finest^(1 + expected_order) / h
+end
+
+# Refine the neighbors of all cells with significant details on the same level or
+# keep them refined if they already have children.
+# The tree stores these neighbors for all cells, i.e., not only for the elements.
+function mark_neighbors!(controller::ControllerMultiresolution, mesh::TreeMesh,
+                         dg, cache)
+    @unpack controller_value, is_significant, stays_refined = controller.cache
+    @unpack cell_to_id = controller.indicator.cache
+    @unpack tree = mesh
+
+    for cell in eachindex(cell_to_id)
+        family = -cell_to_id[cell]
+        # Skip elements and cells without significant details
+        (family > 0 && is_significant[family]) || continue
+
+        for direction in eachdirection(tree)
+            has_neighbor(tree, cell, direction) || continue
+
+            neighbor = cell_to_id[tree.neighbor_ids[direction, cell]]
+            if neighbor > 0 # element
+                controller_value[neighbor] = 1
+            else # already refined
+                stays_refined[-neighbor] = true
+            end
+        end
+    end
+
+    return nothing
+end
+
+# In contrast to a `TreeMesh`, only the neighbors (interfaces & mortars) of elements are available
+function mark_neighbors!(controller::ControllerMultiresolution, mesh::P4estMesh,
+                         dg, cache)
+    @unpack controller_value, is_significant, stays_refined = controller.cache
+    @unpack element_families, family_parents = controller.indicator.cache
+
+    # First, consider neighboring elements on the same level.
+    # Their parent cells are either neighbors on the next coarser level or identical.
+    for interface in eachinterface(dg, cache)
+        family_1 = element_families[cache.interfaces.neighbor_ids[1, interface]]
+        family_2 = element_families[cache.interfaces.neighbor_ids[2, interface]]
+        if family_1 > 0 && family_2 > 0
+            stays_refined[family_1] |= is_significant[family_2]
+            stays_refined[family_2] |= is_significant[family_1]
+        end
+    end
+
+    # Next, consider the large and the small elements at mortars.
+    # The parent cell of the small elements is a neighbor of the large element
+    # on the same level.
+    for mortar in eachmortar(dg, cache)
+        family_small = element_families[cache.mortars.neighbor_ids[1, mortar]]
+        large_element = cache.mortars.neighbor_ids[end, mortar]
+        if is_significant[family_small] # the small elements have significant details
+            controller_value[large_element] = 1
+        end
+
+        # The same holds for their parent cells if they are not on level 0.
+        # We do not need to consider the opposite direction, i.e.,
+        # significant details in the parent cell of the large element:
+        # The neighbor of this cell cannot be coarsened in this step anyway
+        # since one of its children, the parent cell of the small elements, is still refined.
+        family_large = element_families[large_element]
+        if family_large > 0 && is_significant[family_parents[family_small]]
+            stays_refined[family_large] = true
+        end
+    end
+
+    return nothing
+end
+
+function (controller::ControllerMultiresolution)(u::AbstractArray{<:Any},
+                                                 mesh, equations, dg::DG, cache;
+                                                 iter, kwargs...)
+    @unpack base_level, max_level, indicator = controller
+    @unpack controller_value, is_significant, stays_refined = controller.cache
+
+    # Compute the details of all families, i.e., of all refined cells and their children
+    indicator(u, mesh, equations, dg, cache; iter = iter, kwargs...)
+    @unpack element_families, family_levels, family_children, family_parents,
+    family_volumes, detail_norms = indicator.cache
+
+    # In a regular AMR step, refined cells contain only the information of the coarse cell.
+    # In contrast, the initial condition is evaluated again on refined cells.
+    # Thus, we do not need to predict details in this case and
+    # can use all significant details instead.
+    refinement_factor = iter == 0 ? one(controller.refinement_factor) :
+                        controller.refinement_factor
+
+    resize!(controller_value, nelements(dg, cache))
+    fill!(controller_value, 0)
+    resize!(is_significant, length(family_levels))
+    fill!(is_significant, false)
+    resize!(stays_refined, length(family_levels))
+    fill!(stays_refined, false)
+
+    for family in eachindex(family_levels)
+        threshold = calc_threshold(controller, family_levels[family],
+                                   family_volumes[family], mesh)
+        if detail_norms[family] > threshold
+            is_significant[family] = true
+        end
+
+        # Significant details require that all coarser cells are refined, too.
+        # The families of the children are stored first,
+        # so we have already processed all descendants.
+        parent = family_parents[family]
+        if is_significant[family]
+            stays_refined[family] = true
+            if parent > 0
+                is_significant[parent] = true
+            end
+        end
+
+        # Predict significant details on the next finer level
+        if detail_norms[family] > refinement_factor * threshold
+            for child in family_children[family]
+                if child > 0 # element
+                    controller_value[child] = 1
+                else # already refined
+                    stays_refined[-child] = true
+                end
+            end
+        end
+    end
+
+    # Significant details can move to the neighbors of a cell on the same level
+    mark_neighbors!(controller, mesh, dg, cache)
+
+    # Take the bounds of the refinement level into account
+    for element in eachelement(dg, cache)
+        family = element_families[element]
+        level = family > 0 ? family_levels[family] + 1 : 0
+
+        if level < base_level
+            controller_value[element] = 1 # refine!
+        elseif level > max_level
+            controller_value[element] = -1 # coarsen!
+        elseif controller_value[element] > 0
+            if level == max_level
+                controller_value[element] = 0 # we're good
+            end
+        elseif level > base_level && !stays_refined[family]
+            controller_value[element] = -1 # coarsen!
+        end
+    end
+
+    return controller_value
+end
+
 include("amr_dg.jl")
 include("amr_dg1d.jl")
 include("amr_dg2d.jl")

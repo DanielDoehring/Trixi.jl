@@ -243,4 +243,94 @@ function (indicator::IndicatorNodalFunction)(u::AbstractArray{<:Any, 3},
 
     return alpha
 end
+
+function add_families!(indicator_cache, mesh::TreeMesh{1}, dg, cache)
+    @unpack cell_to_id = indicator_cache
+    @unpack tree = mesh
+
+    # The cells of the tree without children are the elements
+    resize!(cell_to_id, length(tree))
+    for element in eachelement(dg, cache)
+        cell_to_id[cache.elements.cell_ids[element]] = element
+    end
+
+    # All other cells have been refined, i.e., they are the parent cells of the families.
+    # The tree stores each cell before its children.
+    # Thus, we go backwards to process the children of a cell before the cell itself.
+    for cell in length(tree):-1:1
+        is_leaf(tree, cell) && continue
+
+        children = (cell_to_id[tree.child_ids[1, cell]],
+                    cell_to_id[tree.child_ids[2, cell]])
+        family = add_family!(indicator_cache, tree.levels[cell], children)
+        # Minus sign since the cell is refined
+        cell_to_id[cell] = -family
+    end
+
+    return nothing
+end
+
+# Project the solution from the children to the parent cell of a `family` and compute the
+# scaled norm of the details, i.e., of the difference on the children
+@inline function calc_details!(indicator_mr, u_projected, storage_threaded, family, u,
+                               scaling, mesh::TreeMesh{1}, equations, dg, cache)
+    @unpack variable = indicator_mr
+    @unpack family_levels, family_children, family_volumes,
+    detail_norms, adaptor = indicator_mr.cache
+    @unpack weights = dg.basis
+
+    u_children, u_tmp, _ = storage_threaded[Threads.threadid()]
+    u_parent = view(u_projected, :, :, family)
+    children = family_children[family]
+
+    # Get the solution on both children
+    for child in 1:2
+        id = children[child]
+        for i in eachnode(dg)
+            if id > 0 # not refined further
+                u_node = variable(get_node_vars(u, equations, dg, i, id), equations)
+                for v in axes(u_children, 1)
+                    u_children[v, i, child] = u_node[v]
+                end
+            else # refined further, projected solution is available
+                for v in axes(u_children, 1)
+                    u_children[v, i, child] = u_projected[v, i, -id]
+                end
+            end
+        end
+    end
+
+    # Project the solution to the parent cell.
+    # The matrices of the `adaptor` represent the exact L2 projection.
+    # Thus, the details vanish if the solution on the children is a
+    # single polynomial of degree `polydeg(dg)` on the parent cell.
+    multiply_dimensionwise!(u_parent,
+                            adaptor.reverse_lower, view(u_children, :, :, 1),
+                            adaptor.reverse_upper, view(u_children, :, :, 2))
+
+    # Subtract the projected solution to get the details on the children
+    forward = (adaptor.forward_lower, adaptor.forward_upper)
+    for child in 1:2
+        multiply_dimensionwise!(u_tmp, forward[child], u_parent)
+        for i in eachnode(dg), v in axes(u_children, 1)
+            u_children[v, i, child] -= u_tmp[v, i]
+        end
+    end
+
+    # Compute the L2 norm divided by the square root of the volume of the parent cell.
+    # The Jacobian of both children is 1/4 of this volume => sqrt(1/4) = 1/2.
+    detail_norm = zero(eltype(detail_norms))
+    for v in axes(u_children, 1)
+        detail_squared = zero(eltype(u_children))
+        for child in 1:2, i in eachnode(dg)
+            detail_squared += weights[i] * u_children[v, i, child]^2
+        end
+        detail_norm = max(detail_norm, sqrt(detail_squared) / (2 * scaling[v]))
+    end
+
+    family_volumes[family] = length_at_level(mesh.tree, family_levels[family])
+    detail_norms[family] = detail_norm
+
+    return nothing
+end
 end # @muladd

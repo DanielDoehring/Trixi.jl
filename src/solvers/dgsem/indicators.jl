@@ -581,4 +581,267 @@ function Base.show(io::IO, ::MIME"text/plain", indicator::IndicatorNodalFunction
         summary_box(io, "IndicatorNodalFunction", setup)
     end
 end
+
+@doc raw"""
+    IndicatorMultiresolution(semi::AbstractSemidiscretization;
+                             variable = cons2cons, reference_values = 1)
+
+AMR indicator based on the wavelet-free multiresolution analysis of
+Gerhard, Müller, and Sikstel (2022), to be used with a [`ControllerMultiresolution`](@ref).
+
+Consider a cell ``V_\lambda`` that has been refined, i.e., that consists of ``2^d`` children in ``d`` dimensions.
+The *details* ``d_\lambda = u - P_\lambda u`` are the difference of
+the solution ``u`` on the children and its
+``L^2`` projection ``P_\lambda u`` to a single polynomial on ``V_\lambda``,
+i.e., the information that is lost if the children are coarsened.
+The indicator computes the scaled norm
+```math
+\max_i \frac{\| d_{\lambda, i} \|_{L^2(V_\lambda)}}{c_i \sqrt{|V_\lambda|}},
+\qquad
+c_i = \max \biggl( r_i, \biggl| \frac{1}{|\Omega|} \int_\Omega u_i \, \mathrm{d}x \biggr| \biggr),
+```
+where the maximum is taken over all variables ``u_i`` returned by the function `variable`,
+and ``r_i`` are the corresponding `reference_values`.
+For example, [`cons2cons`](@ref) returns all conserved variables and
+[`density`](@ref) returns only a single variable.
+
+The scaled norm decreases with order `polydeg + 1` under mesh refinement
+where the solution is smooth and does not decrease at discontinuities.
+
+The `reference_values` are the typical sizes of these variables.
+They can be a single positive number, which is used for all variables, or
+a collection of positive numbers, one for each variable.
+The default of `1` is used by Gerhard, Müller, and Sikstel (2022) and
+is suitable if all variables are of order one.
+Otherwise, the `reference_values` should be adapted, e.g., to a freestream state.
+If they are not known, use `reference_values = nothing` to set ``c_i`` to
+the maximum absolute value of ``u_i`` in the domain.
+Then, the scaled norm does not depend on the units of the variables.
+However, the mesh is also refined to resolve variables that are small compared to their physically
+relevant scale, e.g., a velocity component that would vanish without discretization errors.
+
+The indicator value of an element is the scaled norm of the details of its parent cell.
+Hence, it is the same for all elements with the same parent cell, and
+it is zero for elements on refinement level 0 since they do not have a parent cell.
+
+On curved meshes, the projection is performed in reference coordinates.
+Hence, the details of a constant solution vanish also on curved elements.
+The norm weights the contribution of each child by its volume.
+
+!!! note
+    This indicator is currently only implemented for [`DGSEM`](@ref) with
+    [`LobattoLegendreBasis`](@ref) on one-dimensional [`TreeMesh`](@ref)es and
+    two-dimensional [`P4estMesh`](@ref)es without MPI.
+
+## References
+
+- Gerhard, Müller, Sikstel (2022)
+  "A Wavelet-Free Approach for Multiresolution-Based Grid Adaptation for Conservation Laws"
+  [DOI: 10.1007/s42967-020-00101-6](https://doi.org/10.1007/s42967-020-00101-6)
+- Gerhard (2017)
+  "An adaptive multiresolution discontinuous Galerkin scheme for conservation laws"
+  [DOI: 10.18154/RWTH-2017-06869](https://doi.org/10.18154/RWTH-2017-06869)
+"""
+struct IndicatorMultiresolution{Variable, ReferenceValues, Cache <: NamedTuple} <:
+       AbstractIndicator
+    variable::Variable
+    reference_values::ReferenceValues
+    cache::Cache
+end
+
+function IndicatorMultiresolution(semi::AbstractSemidiscretization;
+                                  variable = cons2cons, reference_values = 1)
+    if !isnothing(reference_values) && !all(>(0), reference_values)
+        throw(ArgumentError("all `reference_values` must be positive (provided `reference_values = $reference_values`)"))
+    end
+
+    cache = create_cache_indicator(IndicatorMultiresolution, semi)
+    return IndicatorMultiresolution{typeof(variable), typeof(reference_values),
+                                    typeof(cache)}(variable, reference_values, cache)
+end
+
+# `IndicatorMultiresolution` considers all cells of the mesh that have been refined.
+# Such a cell and its children (two in 1D, four in 2D) are called a *family* below.
+# A child of a family is either an element or it has been refined itself, i.e.,
+# it is the parent cell of another family.
+function create_cache_indicator(::Type{IndicatorMultiresolution},
+                                mesh::Union{TreeMesh{1}, P4estMeshSerial{2}},
+                                equations::AbstractEquations, dg::DGSEM, cache)
+    uEltype = real(dg)
+    alpha = Vector{uEltype}()
+
+    # Family that has the element as a child, zero for elements on level 0
+    element_families = Vector{Int}()
+
+    # Refinement level of the parent cell of the family
+    family_levels = Vector{Int}()
+    # Children in the order left, right in 1D and
+    # lower left, lower right, upper left, upper right in 2D:
+    # positive ids are elements, negative ids are families of children refined further
+    family_children = Vector{NTuple{2^ndims(mesh), Int}}()
+    # Family that has the parent cell of the family as a child, zero if there is none
+    family_parents = Vector{Int}()
+    # Volume of the parent cell
+    family_volumes = Vector{uEltype}()
+
+    # Scaled norm of the details
+    detail_norms = Vector{uEltype}()
+
+    # Element or family of each cell of a `TreeMesh` (unused for other meshes),
+    # using the same convention as for `family_children`
+    cell_to_id = Vector{Int}()
+
+    adaptor = AdaptorL2(dg.basis)
+
+    return (; alpha, element_families,
+            family_levels, family_children, family_parents, family_volumes,
+            detail_norms, cell_to_id, adaptor)
+end
+
+function create_cache_indicator(::Type{IndicatorMultiresolution},
+                                mesh, equations::AbstractEquations, dg::DGSEM, cache)
+    throw(ArgumentError("`IndicatorMultiresolution` is only implemented for one-dimensional `TreeMesh`es and two-dimensional `P4estMesh`es without MPI, got a $(ndims(mesh))D `$(nameof(typeof(mesh)))`$(mpi_isparallel() ? " with MPI" : "")"))
+end
+
+# Determine all families of the mesh.
+# A family is always stored after the families of its children.
+function init_families!(indicator_cache, mesh, dg, cache)
+    @unpack element_families, family_levels,
+    family_children, family_parents = indicator_cache
+    resize!(element_families, nelements(dg, cache))
+    fill!(element_families, 0)
+    empty!(family_levels)
+    empty!(family_children)
+    empty!(family_parents)
+
+    # This is dispatched by the mesh type since it depends on the way cells are stored
+    add_families!(indicator_cache, mesh, dg, cache)
+
+    return nothing
+end
+
+# Add a new family consisting of a parent cell on `level` and its `children`.
+# Return the index of this family.
+function add_family!(indicator_cache, level, children)
+    @unpack element_families, family_levels,
+    family_children, family_parents = indicator_cache
+
+    push!(family_levels, level)
+    push!(family_children, children)
+    # Zero until the parent cell becomes a child of the next coarser family
+    push!(family_parents, 0)
+    family = length(family_levels)
+
+    # Tell the children which family they belong to
+    for child in children
+        if child > 0 # element
+            element_families[child] = family
+        else # refined cell, i.e., the parent cell of the family `-child`
+            family_parents[-child] = family
+        end
+    end
+
+    return family
+end
+
+function (indicator_mr::IndicatorMultiresolution)(u, mesh, equations, dg::DGSEM, cache;
+                                                  kwargs...)
+    @unpack alpha, element_families, family_levels,
+    family_volumes, detail_norms = indicator_mr.cache
+
+    init_families!(indicator_mr.cache, mesh, dg, cache)
+    n_families = length(family_levels)
+    resize!(family_volumes, n_families)
+    resize!(detail_norms, n_families)
+
+    # Consider the details relative to the typical size of the variables
+    scaling = calc_scaling(indicator_mr, u, mesh, equations, dg, cache)
+
+    # Storage for the solution projected to the parent cells of all families.
+    # The projections are computed family by family in `calc_details!`.
+    n_variables = length(scaling)
+    n_nodes = ntuple(_ -> nnodes(dg), Val(ndims(mesh)))
+    u_projected = Array{eltype(u)}(undef, n_variables, n_nodes..., n_families)
+
+    # Thread-local storage for the solution on the children of a family and two temporary
+    # arrays for the projections
+    storage_threaded = [(Array{eltype(u)}(undef, n_variables, n_nodes...,
+                                          2^ndims(mesh)),
+                         Array{eltype(u)}(undef, n_variables, n_nodes...),
+                         Array{eltype(u)}(undef, n_variables, n_nodes...))
+                        for _ in 1:Threads.maxthreadid()]
+
+    # Go from the finest to the coarsest level since we need the projected solution on the
+    # children of a family. All families on the same level are independent of each other.
+    for level in maximum(family_levels, init = -1):-1:0
+        families = findall(==(level), family_levels)
+        @threaded for i in eachindex(families)
+            calc_details!(indicator_mr, u_projected, storage_threaded, families[i], u,
+                          scaling, mesh, equations, dg, cache)
+        end
+    end
+
+    resize!(alpha, nelements(dg, cache))
+    for element in eachelement(dg, cache)
+        family = element_families[element]
+        alpha[element] = family > 0 ? detail_norms[family] : zero(eltype(alpha))
+    end
+
+    return alpha
+end
+
+# Get the typical size of all variables returned by the function `variable`
+function calc_scaling(indicator_mr, u, mesh, equations, dg, cache)
+    @unpack variable, reference_values = indicator_mr
+    RealT = real(dg)
+
+    # Use the mean values if they are larger than the reference values
+    if !isnothing(reference_values)
+        u_mean = integrate(variable, u, mesh, equations, dg, cache; normalize = true)
+        return max.(RealT.(reference_values), abs.(u_mean))
+    end
+
+    # Without reference values, use the maximum absolute values in the domain
+    nodes = CartesianIndices(ntuple(_ -> nnodes(dg), Val(ndims(mesh))))
+    u_max = zero(variable(get_node_vars(u, equations, dg, Tuple(first(nodes))..., 1),
+                          equations))
+    for element in eachelement(dg, cache)
+        for node in nodes
+            u_node = variable(get_node_vars(u, equations, dg, Tuple(node)..., element),
+                              equations)
+            u_max = max.(u_max, abs.(u_node))
+        end
+    end
+
+    # A variable can vanish up to rounding errors,
+    # which must not be interpreted as significant details.
+    # Thus, use a lower bound that is small compared to the other variables.
+    lower_bound = max(sqrt(eps(RealT)) * maximum(u_max), floatmin(RealT))
+    return max.(u_max, lower_bound)
+end
+
+function Base.show(io::IO, indicator::IndicatorMultiresolution)
+    @nospecialize indicator # reduce precompilation time
+
+    print(io, "IndicatorMultiresolution(")
+    print(io, "variable=", indicator.variable)
+    print(io, ", reference_values=", indicator.reference_values, ")")
+    return nothing
+end
+
+function Base.show(io::IO, ::MIME"text/plain", indicator::IndicatorMultiresolution)
+    @nospecialize indicator # reduce precompilation time
+
+    if get(io, :compact, false)
+        show(io, indicator)
+    else
+        reference_values = isnothing(indicator.reference_values) ?
+                           "maximum absolute values" : indicator.reference_values
+        setup = [
+            "indicator variable" => indicator.variable,
+            "reference values" => reference_values
+        ]
+        summary_box(io, "IndicatorMultiresolution", setup)
+    end
+end
 end # @muladd
