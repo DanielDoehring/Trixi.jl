@@ -315,6 +315,8 @@ end
     # with `S_{l+1} = S_l + W_l`, and no (multiwavelet) basis of `W_l` is required.
     forward = (adaptor.forward_lower, adaptor.forward_upper)
     for child in 1:2
+        # Interpolate the projected solution to the nodes of the child.
+        # This is exact since it is a polynomial on the parent cell.
         multiply_dimensionwise!(u_proj, forward[child], u_parent)
         for i in eachnode(dg), v in axes(u_children, 1)
             # This computes the details in-place via subtraction of the projection

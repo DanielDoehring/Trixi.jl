@@ -117,6 +117,8 @@ end
     # with `S_{l+1} = S_l + W_l`, and no (multiwavelet) basis of `W_l` is required.
     for child_j in 1:2, child_i in 1:2
         child = child_i + 2 * (child_j - 1)
+        # Interpolate the projected solution to the nodes of the child.
+        # This is exact since it is a polynomial on the parent cell.
         multiply_dimensionwise!(u_proj, forward[child_i], forward[child_j], u_parent,
                                 u_tmp)
         for j in eachnode(dg), i in eachnode(dg), v in axes(u_children, 1)
