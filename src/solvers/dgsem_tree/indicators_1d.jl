@@ -279,7 +279,7 @@ end
     detail_norms, adaptor = indicator_mr.cache
     @unpack weights = dg.basis
 
-    u_children, u_tmp, _ = storage_threaded[Threads.threadid()]
+    u_children, u_proj, _ = storage_threaded[Threads.threadid()]
     u_parent = view(u_projected, :, :, family)
     children = family_children[family]
 
@@ -315,9 +315,10 @@ end
     # with `S_{l+1} = S_l + W_l`, and no (multiwavelet) basis of `W_l` is required.
     forward = (adaptor.forward_lower, adaptor.forward_upper)
     for child in 1:2
-        multiply_dimensionwise!(u_tmp, forward[child], u_parent)
+        multiply_dimensionwise!(u_proj, forward[child], u_parent)
         for i in eachnode(dg), v in axes(u_children, 1)
-            u_children[v, i, child] -= u_tmp[v, i]
+            # This computes the details in-place via subtraction of the projection
+            u_children[v, i, child] -= u_proj[v, i]
         end
     end
 

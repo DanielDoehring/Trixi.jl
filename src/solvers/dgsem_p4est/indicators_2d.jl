@@ -62,7 +62,7 @@ end
     @unpack family_children, family_volumes, detail_norms, adaptor = indicator_mr.cache
     @unpack weights = dg.basis
 
-    u_children, u_tmp1, u_tmp2 = storage_threaded[Threads.threadid()]
+    u_children, u_proj, u_tmp = storage_threaded[Threads.threadid()]
     u_parent = view(u_projected, :, :, :, family)
     children = family_children[family]
 
@@ -107,7 +107,7 @@ end
     for child_j in 1:2, child_i in 1:2
         child = child_i + 2 * (child_j - 1)
         add_multiply_dimensionwise!(u_parent, reverse[child_i], reverse[child_j],
-                                    view(u_children, :, :, :, child), u_tmp1)
+                                    view(u_children, :, :, :, child), u_tmp)
     end
 
     # Subtract the projected solution to get the details on the children.
@@ -117,10 +117,11 @@ end
     # with `S_{l+1} = S_l + W_l`, and no (multiwavelet) basis of `W_l` is required.
     for child_j in 1:2, child_i in 1:2
         child = child_i + 2 * (child_j - 1)
-        multiply_dimensionwise!(u_tmp2, forward[child_i], forward[child_j], u_parent,
-                                u_tmp1)
+        multiply_dimensionwise!(u_proj, forward[child_i], forward[child_j], u_parent,
+                                u_tmp)
         for j in eachnode(dg), i in eachnode(dg), v in axes(u_children, 1)
-            u_children[v, i, j, child] -= u_tmp2[v, i, j]
+            # This computes the details in-place via subtraction of the projection
+            u_children[v, i, j, child] -= u_proj[v, i, j]
         end
     end
 
